@@ -1,0 +1,733 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../app/widgets/download_status.dart';
+import '../../features/album_detail/models.dart';
+import '../../features/download/download_controller.dart';
+import '../../infrastructure/jm_direct/local_file_opener.dart';
+import 'mobile_comic_reader_page.dart';
+import 'mobile_preferences.dart';
+import 'reading_progress_store.dart';
+import 'widgets/jm_network_image.dart';
+import 'widgets/mobile_confirm_dialog.dart';
+import 'widgets/mobile_status_view.dart';
+
+/// 移动端「下载」Tab：顶部 TabBar 切换进行中与已完成任务（局部精细化重建 + 封面缩略图 + 撤销删除）。
+class MobileDownloadsPage extends StatelessWidget {
+  const MobileDownloadsPage({
+    super.key,
+    required this.controller,
+    this.fileOpener = const LocalFileOpener(),
+    this.readingProgressController,
+    this.preferencesController,
+  });
+
+  final DownloadController controller;
+  final LocalFileOpener fileOpener;
+  final ReadingProgressController? readingProgressController;
+  final MobilePreferencesController? preferencesController;
+
+  @override
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('下载'),
+          actions: [
+            ListenableBuilder(
+              listenable: controller,
+              builder: (context, _) {
+                if (controller.historyTasks.isEmpty) {
+                  return const SizedBox.shrink();
+                }
+                return IconButton(
+                  tooltip: '清空历史',
+                  onPressed: () => _confirmClear(context),
+                  icon: const Icon(Icons.delete_sweep_outlined),
+                );
+              },
+            ),
+          ],
+          bottom: TabBar(
+            tabs: [
+              ListenableBuilder(
+                listenable: controller,
+                builder: (context, _) =>
+                    Tab(text: '进行中 (${controller.activeTasks.length})'),
+              ),
+              ListenableBuilder(
+                listenable: controller,
+                builder: (context, _) =>
+                    Tab(text: '已完成 (${controller.historyTasks.length})'),
+              ),
+            ],
+          ),
+        ),
+        body: TabBarView(
+          children: [
+            _ActiveList(controller: controller),
+            _HistoryList(
+              controller: controller,
+              fileOpener: fileOpener,
+              readingProgressController: readingProgressController,
+              preferencesController: preferencesController,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmClear(BuildContext context) async {
+    final confirmed = await showMobileConfirmDialog(
+      context,
+      title: '清空历史',
+      content: '将删除全部已完成、已取消和失败的记录，已下载文件不受影响。',
+      confirmLabel: '清空',
+      destructive: true,
+    );
+    if (confirmed) {
+      await controller.clearHistory();
+    }
+  }
+}
+
+class _ActiveList extends StatefulWidget {
+  const _ActiveList({required this.controller});
+
+  final DownloadController controller;
+
+  @override
+  State<_ActiveList> createState() => _ActiveListState();
+}
+
+class _ActiveListState extends State<_ActiveList> {
+  late List<String> _activeIds = _extractIds();
+
+  List<String> _extractIds() => widget.controller.activeTasks
+      .map((t) => t.taskId)
+      .toList(growable: false);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ActiveList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onChanged);
+      widget.controller.addListener(_onChanged);
+      _activeIds = _extractIds();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    final nextIds = _extractIds();
+    if (!listEquals(_activeIds, nextIds) && mounted) {
+      setState(() => _activeIds = nextIds);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_activeIds.isEmpty) {
+      return const MobileStatusView(
+        icon: Icons.inbox_outlined,
+        message: '暂无进行中的任务',
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.all(16),
+      itemCount: _activeIds.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, index) => _ActiveTaskCard(
+        key: ValueKey(_activeIds[index]),
+        taskId: _activeIds[index],
+        controller: widget.controller,
+      ),
+    );
+  }
+}
+
+class _ActiveTaskCard extends StatefulWidget {
+  const _ActiveTaskCard({
+    super.key,
+    required this.taskId,
+    required this.controller,
+  });
+
+  final String taskId;
+  final DownloadController controller;
+
+  @override
+  State<_ActiveTaskCard> createState() => _ActiveTaskCardState();
+}
+
+class _ActiveTaskCardState extends State<_ActiveTaskCard> {
+  DownloadTask? _task;
+
+  DownloadTask? _findTask() {
+    for (final t in widget.controller.activeTasks) {
+      if (t.taskId == widget.taskId) {
+        return t;
+      }
+    }
+    return null;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _task = _findTask();
+    widget.controller.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ActiveTaskCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.taskId != widget.taskId) {
+      oldWidget.controller.removeListener(_onChanged);
+      widget.controller.addListener(_onChanged);
+      _task = _findTask();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    final next = _findTask();
+    if (next != _task && mounted) {
+      setState(() => _task = next);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final task = _task;
+    if (task == null) {
+      return const SizedBox.shrink();
+    }
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final statusView = DownloadStatusView.of(task);
+    final progress = task.progress;
+    final percentText =
+        progress != null ? '${(progress * 100).round()}%' : '准备中';
+    final pageCountText =
+        task.total > 0 ? '${task.downloaded}/${task.total} 页 · $percentText' : '';
+    final mergeSuffix =
+        task.merge && task.outputFormat != 'images' ? ' (合并)' : '';
+
+    return Card.outlined(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 48,
+              height: 64,
+              child: JmNetworkImage(
+                url: task.coverUrl,
+                borderRadius: BorderRadius.circular(8),
+                placeholderIcon: statusView.icon,
+                semanticLabel: DownloadStatusView.taskDisplayTitle(task),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    DownloadStatusView.taskDisplayTitle(task),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  Semantics(
+                    label: '下载进度',
+                    value: percentText,
+                    child: LinearProgressIndicator(value: progress),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${statusView.label} · ${statusView.formatLabel}$mergeSuffix',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                      if (pageCountText.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          pageCountText,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (task.error.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      task.error,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.error,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: '取消',
+              onPressed: () => _runAction(
+                context,
+                widget.controller,
+                () => widget.controller.cancel(task.taskId),
+                '取消失败',
+              ),
+              icon: const Icon(Icons.close),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HistoryList extends StatefulWidget {
+  const _HistoryList({
+    required this.controller,
+    required this.fileOpener,
+    this.readingProgressController,
+    this.preferencesController,
+  });
+
+  final DownloadController controller;
+  final LocalFileOpener fileOpener;
+  final ReadingProgressController? readingProgressController;
+  final MobilePreferencesController? preferencesController;
+
+  @override
+  State<_HistoryList> createState() => _HistoryListState();
+}
+
+class _HistoryListState extends State<_HistoryList> {
+  final Set<String> _pendingDeleteIds = <String>{};
+  final Map<String, Timer> _deleteTimers = <String, Timer>{};
+
+  @override
+  void dispose() {
+    for (final entry in _deleteTimers.entries) {
+      entry.value.cancel();
+      unawaited(widget.controller.deleteTask(entry.key));
+    }
+    _deleteTimers.clear();
+    _pendingDeleteIds.clear();
+    super.dispose();
+  }
+
+  void _scheduleDelete(DownloadTask task) {
+    final taskId = task.taskId;
+    _deleteTimers[taskId]?.cancel();
+    setState(() => _pendingDeleteIds.add(taskId));
+
+    _deleteTimers[taskId] = Timer(const Duration(seconds: 4), () {
+      _deleteTimers.remove(taskId);
+      if (mounted) {
+        setState(() => _pendingDeleteIds.remove(taskId));
+      } else {
+        _pendingDeleteIds.remove(taskId);
+      }
+      unawaited(widget.controller.deleteTask(taskId));
+    });
+
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 4),
+        content: const Text('已删除记录'),
+        action: SnackBarAction(
+          label: '撤销',
+          onPressed: () {
+            _deleteTimers.remove(taskId)?.cancel();
+            if (mounted) {
+              setState(() => _pendingDeleteIds.remove(taskId));
+            } else {
+              _pendingDeleteIds.remove(taskId);
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final listenable = widget.readingProgressController == null
+        ? widget.controller
+        : Listenable.merge([
+            widget.controller,
+            widget.readingProgressController!,
+          ]);
+
+    return ListenableBuilder(
+      listenable: listenable,
+      builder: (context, _) {
+        final tasks = widget.controller.historyTasks
+            .where((t) => !_pendingDeleteIds.contains(t.taskId))
+            .toList(growable: false);
+        if (tasks.isEmpty) {
+          return const MobileStatusView(
+            icon: Icons.history_outlined,
+            message: '暂无下载历史',
+          );
+        }
+        final scheme = Theme.of(context).colorScheme;
+        final textTheme = Theme.of(context).textTheme;
+
+        return ListView.separated(
+          padding: const EdgeInsets.all(16),
+          itemCount: tasks.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 10),
+          itemBuilder: (context, index) {
+            final task = tasks[index];
+            final statusView = DownloadStatusView.of(task);
+            final canOpen =
+                task.status == 'completed' && task.outputDir.isNotEmpty;
+            final hasDir = task.outputDir.isNotEmpty;
+            final progress =
+                widget.readingProgressController?.progressForAlbum(task.albumId);
+
+            return Dismissible(
+              key: ValueKey(task.taskId),
+              direction: DismissDirection.endToStart,
+              background: Container(
+                alignment: Alignment.centerRight,
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                decoration: BoxDecoration(
+                  color: scheme.errorContainer,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(Icons.delete_outline, color: scheme.onErrorContainer),
+              ),
+              onDismissed: (_) => _scheduleDelete(task),
+              child: Card.outlined(
+                child: InkWell(
+                  onTap: canOpen
+                      ? () => _openCompletedTask(context, task)
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 48,
+                          height: 64,
+                          child: JmNetworkImage(
+                            url: task.coverUrl,
+                            borderRadius: BorderRadius.circular(8),
+                            placeholderIcon: statusView.icon,
+                            semanticLabel:
+                                DownloadStatusView.taskDisplayTitle(task),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                DownloadStatusView.taskDisplayTitle(task),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: textTheme.titleSmall,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${statusView.label} · ${statusView.formatLabel}'
+                                '${canOpen ? ' · 点击直接打开' : ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: task.status == 'failed'
+                                      ? scheme.error
+                                      : scheme.onSurfaceVariant,
+                                ),
+                              ),
+                              if (progress != null &&
+                                  task.outputFormat == 'images') ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  '读到 ${progress.summaryLabel}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: scheme.primary,
+                                  ),
+                                ),
+                              ],
+                              if (task.error.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  task.error,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: scheme.error,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        PopupMenuButton<String>(
+                          tooltip: '更多操作',
+                          onSelected: (action) {
+                            switch (action) {
+                              case 'folder':
+                                _openFolder(context, task.outputDir);
+                              case 'redownload':
+                                _runAction(
+                                  context,
+                                  widget.controller,
+                                  () => widget.controller.redownload(task),
+                                  '重新下载失败',
+                                  successText: '已重新加入下载',
+                                );
+                              case 'delete':
+                                _scheduleDelete(task);
+                            }
+                          },
+                          itemBuilder: (_) => [
+                            if (hasDir)
+                              const PopupMenuItem(
+                                value: 'folder',
+                                child: ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: Icon(Icons.folder_open_outlined),
+                                  title: Text('在文件管理器中打开'),
+                                ),
+                              ),
+                            const PopupMenuItem(
+                              value: 'redownload',
+                              child: ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(Icons.refresh),
+                                title: Text('重新下载'),
+                              ),
+                            ),
+                            const PopupMenuItem(
+                              value: 'delete',
+                              child: ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(Icons.delete_outline),
+                                title: Text('删除记录'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _openFolder(BuildContext context, String outputDir) async {
+    final messenger = ScaffoldMessenger.of(context);
+    if (!Directory(outputDir).existsSync()) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('下载目录不存在')),
+      );
+      return;
+    }
+    final ok = await widget.fileOpener.openDirectory(outputDir);
+    if (!ok && context.mounted) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('无法直接打开目录：$outputDir'),
+          action: SnackBarAction(
+            label: '复制路径',
+            onPressed: () => Clipboard.setData(ClipboardData(text: outputDir)),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _openCompletedTask(
+    BuildContext context,
+    DownloadTask task,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final scan = await LocalAlbumFiles.scan(
+      task.outputDir,
+      entries: task.outputEntries,
+      imageFormat: task.imageFormat,
+    );
+    if (!context.mounted) {
+      return;
+    }
+
+    Future<void> openReader() async {
+      final saved =
+          widget.readingProgressController?.progressForAlbum(task.albumId);
+      await navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => MobileComicReaderPage(
+            title: task.title.isEmpty ? 'JM${task.albumId}' : task.title,
+            chapters: scan.chapters,
+            outputDir: task.outputDir,
+            albumId: task.albumId,
+            coverUrl: task.coverUrl,
+            outputEntries: task.outputEntries,
+            imageFormat: task.imageFormat,
+            fileOpener: widget.fileOpener,
+            initialChapterIndex: saved?.chapterIndex ?? 0,
+            initialPageIndex: saved?.pageIndex ?? 0,
+            preferencesController: widget.preferencesController,
+            progressController: widget.readingProgressController,
+          ),
+        ),
+      );
+    }
+
+    if (task.outputFormat == 'images' ||
+        (scan.packageFiles.isEmpty && scan.chapters.isNotEmpty)) {
+      if (scan.chapters.isEmpty) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('本地文件不存在或已被删除')),
+        );
+        return;
+      }
+      await openReader();
+      return;
+    }
+
+    final expectedExt = task.outputFormat == 'pdf' ? '.pdf' : '.zip';
+    final matched = scan.packageFiles
+        .where((f) => f.path.toLowerCase().endsWith(expectedExt))
+        .toList(growable: false);
+    final files = matched.isNotEmpty ? matched : scan.packageFiles;
+
+    if (files.isEmpty) {
+      if (scan.chapters.isNotEmpty) {
+        await openReader();
+        return;
+      }
+      messenger.showSnackBar(
+        const SnackBar(content: Text('本地文件不存在或已被删除')),
+      );
+      return;
+    }
+
+    if (files.length == 1) {
+      await _launchExternalFile(context, files.single, task.outputDir);
+      return;
+    }
+
+    final selected = await showModalBottomSheet<File>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: ListView.builder(
+          shrinkWrap: true,
+          itemCount: files.length,
+          itemBuilder: (context, index) {
+            final file = files[index];
+            final name = file.uri.pathSegments.last;
+            return ListTile(
+              leading: Icon(
+                name.toLowerCase().endsWith('.pdf')
+                    ? Icons.picture_as_pdf_outlined
+                    : Icons.folder_zip_outlined,
+              ),
+              title: Text(name),
+              onTap: () => Navigator.of(sheetContext).pop(file),
+            );
+          },
+        ),
+      ),
+    );
+    if (selected != null && context.mounted) {
+      await _launchExternalFile(context, selected, task.outputDir);
+    }
+  }
+
+  Future<void> _launchExternalFile(
+    BuildContext context,
+    File file,
+    String outputDir,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final lower = file.path.toLowerCase();
+    final mime = lower.endsWith('.pdf')
+        ? 'application/pdf'
+        : lower.endsWith('.zip')
+            ? 'application/zip'
+            : null;
+    final ok = await widget.fileOpener.openFile(file.path, mimeType: mime);
+    if (!ok && context.mounted) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('无法打开文件：${file.uri.pathSegments.last}'),
+          action: SnackBarAction(
+            label: '复制路径',
+            onPressed: () => Clipboard.setData(ClipboardData(text: outputDir)),
+          ),
+        ),
+      );
+    }
+  }
+}
+
+Future<void> _runAction(
+  BuildContext context,
+  DownloadController controller,
+  Future<void> Function() action,
+  String failurePrefix, {
+  String? successText,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  await action();
+  final error = controller.lastError;
+  if (error.isNotEmpty) {
+    messenger.showSnackBar(SnackBar(content: Text('$failurePrefix：$error')));
+  } else if (successText != null) {
+    messenger.showSnackBar(SnackBar(content: Text(successText)));
+  }
+}
