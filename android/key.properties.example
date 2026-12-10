@@ -1,0 +1,6 @@
+# Copy to ~/.jmdownloader-mobile/key.properties and fill in the signing settings.
+# A relative storeFile is resolved from the directory containing this configuration.
+storeFile=keystore/release.jks
+storePassword=
+keyAlias=jmdownloader-release
+keyPassword=

@@ -177,7 +177,21 @@ flutter build apk --release
 
 - Release APK 输出路径：`build/app/outputs/flutter-apk/app-release.apk`
 - 包名（`applicationId`）：`com.jmdownloader.app`
-- 当前 release 构建配置使用本机的 Android debug 签名供本地安装验证；在设备上覆盖安装时，APK 签名证书需与设备上已有版本保持一致。
+- Release 构建已配置为正式签名，读取顺序为**环境变量优先、本地配置文件回退**：
+  - 本地开发：将 `android/key.properties.example` 复制到仓库外的 `~/.jmdownloader-mobile/key.properties`，再填写仓库外的密钥路径、别名与密码。相对密钥路径以该配置文件所在目录为基准。
+  - 自定义配置路径：将 `JMDOWNLOADER_SIGNING_PROPERTIES` 指向仓库外的配置文件。
+  - CI / 自动化构建：用 `ANDROID_KEYSTORE_PATH` 指定仓库外的密钥文件，并通过 `ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 提供凭据。
+  - 若缺少正式签名配置而执行 Release 构建，Gradle 会直接报错中止，不会静默回退到 debug 签名。
+- 首次生成正式密钥示例（PKCS#12，RSA 2048，有效期 10000 天）：
+
+```sh
+mkdir -p "$HOME/.jmdownloader-mobile/keystore"
+keytool -genkeypair -v -keystore "$HOME/.jmdownloader-mobile/keystore/release.jks" -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10000 -alias jmdownloader-release
+```
+
+- 安全与升级提示：
+  - `*.jks`、`*.keystore` 与 `key.properties` 已在 `.gitignore` 中忽略，切勿提交到仓库，请妥善做好离线备份。
+  - 若设备此前安装过旧版 debug 签名 APK，首次切换为正式签名版前需先卸载旧版再安装；后续正式版本只要使用同一把私钥签名即可直接覆盖更新。
 
 ---
 
