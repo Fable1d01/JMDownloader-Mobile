@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -7,7 +8,9 @@ import '../../features/album_detail/models.dart';
 import '../../features/download/download_controller.dart';
 import '../../features/search/search_controller.dart';
 import '../../features/settings/settings_controller.dart';
+import '../../infrastructure/jm_direct/local_album_index.dart';
 import '../../infrastructure/jm_direct/local_file_opener.dart';
+import '../../infrastructure/jm_direct/local_library.dart';
 import 'mobile_comic_reader_page.dart';
 import 'mobile_preferences.dart';
 import 'reading_progress_store.dart';
@@ -22,6 +25,7 @@ class MobileAlbumDetailPage extends StatefulWidget {
     required this.controller,
     required this.downloadController,
     this.settingsController,
+    this.library,
     this.initialOutputFormat = 'images',
     this.initialMerge = false,
     this.onSearch,
@@ -36,6 +40,7 @@ class MobileAlbumDetailPage extends StatefulWidget {
   final AlbumDetailController controller;
   final DownloadController downloadController;
   final SettingsController? settingsController;
+  final LocalLibrary? library;
   final String initialOutputFormat;
   final bool initialMerge;
   final void Function(String query, SearchType type)? onSearch;
@@ -59,19 +64,81 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
   bool _descExpanded = false;
   bool _fabExtended = true;
 
+  LocalAlbumIndex _local = LocalAlbumIndex();
+  List<DownloadTask> _completed = const [];
+  String _indexedAlbum = '';
+  String _indexedRoot = '';
+  int _scanVersion = 0;
+
+  Future<void> _refreshLocal({bool force = false}) async {
+    final albumId = widget.controller.album?.albumId ?? '';
+    final root = widget.settingsController?.settings?.downloadDir ?? '';
+    final completed = widget.downloadController.historyTasks
+        .where(
+          (task) =>
+              task.albumId == albumId &&
+              task.status == 'completed' &&
+              task.outputDir.isNotEmpty,
+        )
+        .toList();
+    if (!force &&
+        albumId == _indexedAlbum &&
+        root == _indexedRoot &&
+        listEquals(_completed, completed)) {
+      return;
+    }
+    if (_indexedAlbum != albumId) _local = LocalAlbumIndex();
+    _indexedAlbum = albumId;
+    _indexedRoot = root;
+    _completed = completed;
+    final version = ++_scanVersion;
+    if (albumId.isEmpty) return;
+    final local = await LocalAlbumIndex.load(
+      albumId, root, completed,
+      indexedFolders: widget.library?.pathsFor(albumId) ?? const [],
+    );
+    if (mounted && version == _scanVersion) setState(() => _local = local);
+  }
+
   static const int _collapsedTagLimit = 10;
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(
+      onResume: () => _refreshLocal(force: true),
+    );
     widget.controller.addListener(_onControllerChanged);
+    widget.downloadController.addListener(_refreshLocal);
+    widget.settingsController?.addListener(_refreshLocal);
+    _refreshLocal();
     _scrollController.addListener(_onScroll);
   }
 
   @override
+  void didUpdateWidget(MobileAlbumDetailPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.downloadController != widget.downloadController ||
+        oldWidget.settingsController != widget.settingsController) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      oldWidget.downloadController.removeListener(_refreshLocal);
+      oldWidget.settingsController?.removeListener(_refreshLocal);
+      widget.controller.addListener(_onControllerChanged);
+      widget.downloadController.addListener(_refreshLocal);
+      widget.settingsController?.addListener(_refreshLocal);
+      _refreshLocal(force: true);
+    }
+  }
+
+  @override
   void dispose() {
+    _lifecycle.dispose();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
+    widget.downloadController.removeListener(_refreshLocal);
+    widget.settingsController?.removeListener(_refreshLocal);
     widget.controller.removeListener(_onControllerChanged);
     if (widget.ownsController) {
       widget.controller.dispose();
@@ -90,6 +157,7 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
   }
 
   void _onControllerChanged() {
+    _refreshLocal();
     final loadedId = widget.controller.album?.albumId ?? '';
     if (loadedId != _selectionAlbumId) {
       _selectionAlbumId = loadedId;
@@ -145,29 +213,16 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
     });
   }
 
-  _EpisodeDownloadState _episodeState(String albumId, String photoId) {
-    DownloadTask? completedTask;
-    DownloadTask? activeTask;
-    for (final task in widget.downloadController.tasks) {
-      if (task.albumId != albumId) {
-        continue;
-      }
-      final matches =
-          task.photoIds.isEmpty || task.photoIds.contains(photoId);
-      if (!matches) {
-        continue;
-      }
-      if (!task.isTerminal && activeTask == null) {
-        activeTask = task;
-      } else if (task.status == 'completed' &&
-          task.outputDir.isNotEmpty &&
-          completedTask == null) {
-        completedTask = task;
-      }
-    }
+  _EpisodeDownloadState _episodeState(
+    List<DownloadTask> activeTasks,
+    String photoId,
+  ) {
+    final active = activeTasks.where((task) => task.coversChapter(photoId));
     return _EpisodeDownloadState(
-      activeTask: activeTask,
-      completedTask: completedTask,
+      activeTask: active.firstOrNull,
+      local: _local.readable[photoId],
+      exported: _local.exported[photoId],
+      missing: _local.missing.contains(photoId),
     );
   }
 
@@ -240,15 +295,13 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
     _EpisodeDownloadState state,
   ) async {
     final messenger = ScaffoldMessenger.of(context);
-    final completed = state.completedTask;
-    final canReadLocal =
-        completed != null && completed.outputFormat == 'images';
+    final completed = state.local;
 
     await showModalBottomSheet<void>(
       context: context,
       builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: ListView(
+          shrinkWrap: true,
           children: [
             ListTile(
               title: Text(
@@ -261,7 +314,7 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
               ),
             ),
             const Divider(height: 1),
-            if (canReadLocal)
+            if (completed != null)
               ListTile(
                 leading: const Icon(Icons.menu_book_outlined),
                 title: const Text('阅读本章'),
@@ -306,36 +359,42 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
   Future<void> _readChapter(
     AlbumDetail album,
     AlbumEpisode episode,
-    DownloadTask task,
+    LocalReadingSource task,
   ) async {
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
     final scan = await LocalAlbumFiles.scan(
       task.outputDir,
-      entries: task.outputEntries,
+      entries: task.entries,
       imageFormat: task.imageFormat,
     );
     if (!mounted) {
       return;
     }
     if (scan.chapters.isEmpty) {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('本地文件不存在或已被删除')),
-      );
+      _refreshLocal(force: true);
+      messenger.showSnackBar(const SnackBar(content: Text('本地文件不存在或已被删除')));
       return;
     }
-    var chapterIndex = 0;
-    if (scan.chapters.length > 1) {
-      final matched = scan.chapters.indexWhere(
-        (c) =>
-            c.title == episode.title ||
-            c.title.contains(episode.photoId) ||
-            episode.title.contains(c.title),
-      );
-      if (matched >= 0) {
-        chapterIndex = matched;
+    var chapterIndex = scan.chapters.indexWhere(
+      (c) => c.photoId == episode.photoId,
+    );
+    if (chapterIndex < 0 && scan.chapters.every((c) => c.photoId.isEmpty)) {
+      chapterIndex = uniqueLegacyChapter(scan.chapters, episode.title);
+      if (chapterIndex < 0) {
+        final choice = await chooseLocalChapter(context, scan.chapters);
+        if (!mounted || choice == null) return;
+        chapterIndex = choice;
       }
     }
+    if (chapterIndex < 0) {
+      _refreshLocal(force: true);
+      messenger.showSnackBar(const SnackBar(content: Text('本章文件缺失，请重新下载本章')));
+      return;
+    }
+    final page = widget.readingProgressController
+        ?.progressForAlbum(album.albumId)
+        ?.pageFor(scan.chapters[chapterIndex].photoId);
     await navigator.push(
       MaterialPageRoute<void>(
         builder: (_) => MobileComicReaderPage(
@@ -344,10 +403,11 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
           outputDir: task.outputDir,
           albumId: album.albumId,
           coverUrl: album.coverUrl,
-          outputEntries: task.outputEntries,
+          outputEntries: task.entries,
           imageFormat: task.imageFormat,
           fileOpener: widget.fileOpener,
           initialChapterIndex: chapterIndex,
+          initialPageIndex: page ?? 0,
           preferencesController: widget.preferencesController,
           progressController: widget.readingProgressController,
         ),
@@ -603,6 +663,8 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
             ListenableBuilder(
               listenable: widget.downloadController,
               builder: (context, _) {
+                final active = widget.downloadController.activeTasks
+                    .where((t) => t.albumId == album.albumId).toList();
                 return SliverList(
                   delegate: SliverChildBuilderDelegate(
                     (context, index) {
@@ -614,7 +676,7 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
                           .toString()
                           .padLeft(2, '0');
                       final epState =
-                          _episodeState(album.albumId, episode.photoId);
+                          _episodeState(active, episode.photoId);
                       final subtitleText = epState.statusLabel;
 
                       return ListTile(
@@ -654,7 +716,7 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
                                       strokeWidth: 2,
                                     ),
                                   )
-                                : epState.completedTask != null
+                                : epState.local != null || epState.exported != null
                                     ? Icon(
                                         Icons.check_circle_outline,
                                         color: scheme.primary,
@@ -715,15 +777,20 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
 class _EpisodeDownloadState {
   const _EpisodeDownloadState({
     this.activeTask,
-    this.completedTask,
+    this.local,
+    this.exported,
+    required this.missing,
   });
 
   final DownloadTask? activeTask;
-  final DownloadTask? completedTask;
+  final LocalReadingSource? local;
+  final String? exported;
+  final bool missing;
 
   String? get statusLabel {
     final active = activeTask;
     if (active != null) {
+      if (active.status == 'cancel_pending') return '已停止 · 取消待保存';
       if (active.status == 'running' &&
           active.total > 0 &&
           active.progress != null) {
@@ -734,10 +801,9 @@ class _EpisodeDownloadState {
       }
       return '排队中';
     }
-    final completed = completedTask;
-    if (completed != null) {
-      return '已下载 · ${DownloadStatusView.formatLabelOf(completed.outputFormat)}';
-    }
+    if (local != null) return '已下载 · 图片';
+    if (exported != null) return '已导出 · ${DownloadStatusView.formatLabelOf(exported!)}';
+    if (missing) return '文件缺失，请重新下载';
     return null;
   }
 }

@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'package:image/image.dart' as img;
+import 'package:jmdownloader_app/ui/mobile/mobile_comic_reader_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jmdownloader_app/features/album_detail/album_detail_controller.dart';
@@ -37,8 +40,68 @@ class _FakeAlbumApi implements AlbumApi {
 }
 
 void main() {
+  for (final both in [false, true]) {
+    testWidgets('full book uses local chapter IDs, second present = $both', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(460, 940);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final dir = Directory.systemTemp.createTempSync('jm-id-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final entries = ['01_第一话_P123', if (both) '02_第一话_P124'];
+      for (final name in entries) {
+        final chapter = Directory('${dir.path}/$name')..createSync();
+        File(
+          '${chapter.path}/00001.png',
+        ).writeAsBytesSync(img.encodePng(img.Image(width: 16, height: 32)));
+      }
+      final details = AlbumDetailController(api: _FakeAlbumApi());
+      final api = FakeDownloadApi()
+        ..history = [
+          DownloadTask(
+            taskId: 'all',
+            albumId: '123',
+            photoIds: const [],
+            status: 'completed',
+            downloaded: entries.length,
+            total: entries.length,
+            error: '',
+            outputDir: dir.path,
+            outputEntries: entries,
+          ),
+        ];
+      final downloads = DownloadController(api: api);
+      await downloads.loadHistory();
+      await details.fetch('123');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MobileAlbumDetailPage(
+            controller: details,
+            downloadController: downloads,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('已下载 · 图片'), findsNWidgets(entries.length));
+      await tester.tap(find.text('第二话'));
+      await tester.pumpAndSettle();
+      if (!both) {
+        expect(find.text('阅读本章'), findsNothing);
+        return;
+      }
+      await tester.tap(find.text('阅读本章'));
+      await tester.pumpAndSettle();
+      final reader = tester.widget<MobileComicReaderPage>(
+        find.byType(MobileComicReaderPage),
+      );
+      expect(reader.initialChapterIndex, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets(
-      'MobileDiscoverPage submits search, records history, and loads more on scroll',
+    'MobileDiscoverPage submits search, records history, and loads more on scroll',
       (tester) async {
     final searchApi = FakeSearchApi()
       ..responder = (query, page) => SearchResultPage(
@@ -188,17 +251,23 @@ void main() {
       'MobileAlbumDetailPage supports tag search, chapter status/tap sheet, long-press multiselect, and download sheet',
       (tester) async {
     final detailController = AlbumDetailController(api: _FakeAlbumApi());
+    final book = Directory.systemTemp.createTempSync('jm-legacy-book-');
+    addTearDown(() => book.deleteSync(recursive: true));
+    final folder = Directory('${book.path}/02_第二话')..createSync();
+    File('${folder.path}/00001.png').writeAsBytesSync(
+      img.encodePng(img.Image(width: 16, height: 32)),
+    );
     final downloadApi = FakeDownloadApi()
-      ..history = const [
+      ..history = [
         DownloadTask(
           taskId: 'done-124',
           albumId: '123',
-          photoIds: ['124'],
+          photoIds: const ['124'],
           status: 'completed',
           downloaded: 10,
           total: 10,
           error: '',
-          outputDir: '/tmp/book',
+          outputDir: book.path,
           outputFormat: 'images',
         ),
       ];

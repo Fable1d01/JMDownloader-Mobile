@@ -218,6 +218,8 @@ class JsonFileTaskStore implements JmTaskStore {
       'output_format': task.outputFormat,
       'download_root': task.downloadRoot,
       'image_format': task.imageFormat,
+      if (task.resolvedPhotoIds.isNotEmpty)
+        'resolved_photo_ids': task.resolvedPhotoIds,
       if (task.outputEntries.isNotEmpty) 'output_entries': task.outputEntries,
       'merge': task.merge,
       'started_at': task.startedAt,

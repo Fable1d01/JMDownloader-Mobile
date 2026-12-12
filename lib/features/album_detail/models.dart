@@ -20,6 +20,10 @@ class AlbumEpisode {
   }
 }
 
+/// Legacy tasks encode the chapter ID in the output name, even for split archives.
+String chapterIdFromEntry(String name) =>
+    RegExp(r'_P([0-9]{1,20})(?:\.(?:zip|pdf))?$').firstMatch(name)?.group(1) ?? '';
+
 class DownloadTask {
   const DownloadTask({
     required this.taskId,
@@ -36,6 +40,7 @@ class DownloadTask {
     this.downloadRoot = '',
     this.imageFormat = '',
     this.outputEntries = const [],
+    this.resolvedPhotoIds = const [],
     this.merge = false,
     this.startedAt,
     this.finishedAt,
@@ -57,6 +62,16 @@ class DownloadTask {
 
   /// Direct children of outputDir produced by this task, in reading order.
   final List<String> outputEntries;
+
+  /// Actual catalog at download time. Empty photoIds still means "request all".
+  final List<String> resolvedPhotoIds;
+
+  bool coversChapter(String id) {
+    if (resolvedPhotoIds.isNotEmpty) return resolvedPhotoIds.contains(id);
+    if (photoIds.isNotEmpty) return photoIds.contains(id);
+    if (!isTerminal) return true;
+    return outputEntries.any((name) => chapterIdFromEntry(name) == id);
+  }
 
   /// pdf/zip 任务是否将所有章节合并为单个文件。保留此字段，
   /// 以便重新下载时使用相同的打包方式。
@@ -84,6 +99,9 @@ class DownloadTask {
       outputFormat: json['output_format'] as String? ?? 'images',
       downloadRoot: json['download_root'] as String? ?? '',
       imageFormat: json['image_format'] as String? ?? '',
+      resolvedPhotoIds: List<String>.unmodifiable(
+        (json['resolved_photo_ids'] as List? ?? const []).cast<String>(),
+      ),
       outputEntries: List<String>.from(json['output_entries'] as List? ?? const []),
       merge: json['merge'] as bool? ?? false,
       startedAt: (json['started_at'] as num?)?.toDouble(),
@@ -110,6 +128,7 @@ class DownloadTask {
         other.outputFormat == outputFormat &&
         other.downloadRoot == downloadRoot &&
         other.imageFormat == imageFormat &&
+        listEquals(other.resolvedPhotoIds, resolvedPhotoIds) &&
         listEquals(other.outputEntries, outputEntries) &&
         other.merge == merge &&
         other.startedAt == startedAt &&
@@ -131,6 +150,7 @@ class DownloadTask {
         outputFormat,
         downloadRoot,
         imageFormat,
+        Object.hashAll(resolvedPhotoIds),
         Object.hashAll(outputEntries),
         merge,
         startedAt,

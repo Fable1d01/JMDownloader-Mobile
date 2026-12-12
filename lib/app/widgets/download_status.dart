@@ -49,6 +49,13 @@ class DownloadStatusView {
           color: JmColors.sumi,
           formatLabel: format,
         );
+      case 'cancel_pending':
+        return DownloadStatusView(
+          label: '已停止 · 取消待保存',
+          icon: Icons.warning_amber_rounded,
+          color: JmColors.alert,
+          formatLabel: format,
+        );
       case 'cancelled':
         return DownloadStatusView(
           label: '已取消${progress.isEmpty ? '' : ' · $progress'}',

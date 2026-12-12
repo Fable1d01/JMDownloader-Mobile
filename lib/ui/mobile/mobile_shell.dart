@@ -7,7 +7,9 @@ import '../../features/download/download_controller.dart';
 import '../../features/favorites/favorites_controller.dart';
 import '../../features/search/search_controller.dart';
 import '../../features/settings/settings_controller.dart';
+import '../../infrastructure/jm_direct/local_library.dart';
 import 'mobile_album_detail_page.dart';
+import 'mobile_library_page.dart';
 import 'mobile_discover_page.dart';
 import 'mobile_downloads_page.dart';
 import 'mobile_favorites_page.dart';
@@ -16,7 +18,7 @@ import 'mobile_profile_page.dart';
 import 'reading_progress_store.dart';
 
 /// 移动端 Material 3 主壳：
-/// 窄屏 4 Tab 底部 NavigationBar / 宽屏 NavigationRail + IndexedStack + 页面级详情路由 + 双击返回退出。
+/// 窄屏 5 Tab 底部 NavigationBar / 宽屏 NavigationRail + IndexedStack + 页面级详情路由 + 双击返回退出。
 class MobileShell extends StatefulWidget {
   const MobileShell({
     super.key,
@@ -27,9 +29,11 @@ class MobileShell extends StatefulWidget {
     required this.settingsController,
     required this.preferencesController,
     this.readingProgressController,
+    this.library,
   });
 
   final AlbumApi albumApi;
+  final LocalLibrary? library;
   final DownloadController downloadController;
   final FavoritesController favoritesController;
   final SearchResultsController searchController;
@@ -42,12 +46,17 @@ class MobileShell extends StatefulWidget {
 }
 
 class _MobileShellState extends State<MobileShell> {
+  late final LocalLibrary _library = widget.library ?? LocalLibrary();
+  final _libraryKey = GlobalKey<MobileLibraryPageState>();
   int _selectedIndex = 0;
   bool _allowExit = false;
   Timer? _exitResetTimer;
 
   @override
   void dispose() {
+    if (widget.library == null) {
+      unawaited(_library.idle.whenComplete(_library.dispose));
+    }
     _exitResetTimer?.cancel();
     super.dispose();
   }
@@ -59,6 +68,7 @@ class _MobileShellState extends State<MobileShell> {
       MaterialPageRoute<void>(
         builder: (routeContext) => MobileAlbumDetailPage(
           controller: pageController,
+          library: _library,
           ownsController: true,
           heroTag: heroTag,
           downloadController: widget.downloadController,
@@ -67,7 +77,7 @@ class _MobileShellState extends State<MobileShell> {
           preferencesController: widget.preferencesController,
           initialOutputFormat:
               widget.settingsController.settings?.defaultOutputFormat ??
-                  'images',
+              'images',
           initialMerge:
               widget.settingsController.settings?.defaultMerge ?? false,
           onSearch: (query, type) {
@@ -99,9 +109,7 @@ class _MobileShellState extends State<MobileShell> {
     final hasError = error.isNotEmpty;
     messenger.showSnackBar(
       SnackBar(
-        content: Text(
-          hasError ? '创建下载任务失败：$error' : '已加入下载：JM$albumId',
-        ),
+        content: Text(hasError ? '创建下载任务失败：$error' : '已加入下载：JM$albumId'),
         action: hasError
             ? null
             : SnackBarAction(
@@ -114,6 +122,10 @@ class _MobileShellState extends State<MobileShell> {
 
   void _handleRootPop(bool didPop) {
     if (didPop) {
+      return;
+    }
+    if (_selectedIndex == 3 &&
+        (_libraryKey.currentState?.exitSelection() ?? false)) {
       return;
     }
     if (_selectedIndex != 0) {
@@ -176,12 +188,21 @@ class _MobileShellState extends State<MobileShell> {
           readingProgressController: widget.readingProgressController,
           preferencesController: widget.preferencesController,
         ),
+        MobileLibraryPage(
+          key: _libraryKey,
+          library: _library,
+          downloads: widget.downloadController,
+          settings: widget.settingsController,
+          progress: widget.readingProgressController,
+          preferences: widget.preferencesController,
+          isActive: _selectedIndex == 3,
+        ),
         MobileProfilePage(
           favoritesController: widget.favoritesController,
           settingsController: widget.settingsController,
           preferencesController: widget.preferencesController,
           onGoToLogin: () => setState(() => _selectedIndex = 1),
-          isActive: _selectedIndex == 3,
+          isActive: _selectedIndex == 4,
         ),
       ],
     );
@@ -213,6 +234,11 @@ class _MobileShellState extends State<MobileShell> {
                         icon: _buildDownloadBadgeIcon(selected: false),
                         selectedIcon: _buildDownloadBadgeIcon(selected: true),
                         label: const Text('下载'),
+                      ),
+                      const NavigationRailDestination(
+                        icon: Icon(Icons.local_library_outlined),
+                        selectedIcon: Icon(Icons.local_library),
+                        label: Text('书库'),
                       ),
                       const NavigationRailDestination(
                         icon: Icon(Icons.person_outline),
@@ -247,6 +273,11 @@ class _MobileShellState extends State<MobileShell> {
                     icon: _buildDownloadBadgeIcon(selected: false),
                     selectedIcon: _buildDownloadBadgeIcon(selected: true),
                     label: '下载',
+                  ),
+                  const NavigationDestination(
+                    icon: Icon(Icons.local_library_outlined),
+                    selectedIcon: Icon(Icons.local_library),
+                    label: '书库',
                   ),
                   const NavigationDestination(
                     icon: Icon(Icons.person_outline),

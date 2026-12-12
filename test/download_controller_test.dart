@@ -17,6 +17,12 @@ DownloadTask _task(String id, String status) {
 }
 
 void main() {
+  test('two creates returning the same ID produce only one download row', () async {
+    final controller = DownloadController(api: FakeDownloadApi());
+    addTearDown(controller.dispose);
+    await Future.wait([controller.startDownload('123'),controller.startDownload('123')]);
+    expect(controller.tasks, hasLength(1));
+  });
   test('loadHistory populates the task list from the API', () async {
     final api = FakeDownloadApi()
       ..history = [_task('task-2', 'completed'), _task('task-1', 'failed')];

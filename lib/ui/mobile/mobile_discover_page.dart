@@ -195,6 +195,17 @@ class _MobileDiscoverPageState extends State<MobileDiscoverPage>
       );
       return;
     }
+    var index = entry.findChapter(scan.chapters);
+    final matched = index >= 0;
+    if (!matched) {
+      if (entry.chapterId.isNotEmpty) {
+        messenger.showSnackBar(const SnackBar(content: Text('上次阅读的章节已缺失，请重新下载')));
+        return;
+      }
+      final choice = await chooseLocalChapter(context, scan.chapters);
+      if (!mounted || choice == null) return;
+      index = choice;
+    }
     await navigator.push(
       MaterialPageRoute<void>(
         builder: (_) => MobileComicReaderPage(
@@ -206,8 +217,8 @@ class _MobileDiscoverPageState extends State<MobileDiscoverPage>
           outputEntries: entry.outputEntries,
           imageFormat: entry.imageFormat,
           fileOpener: widget.fileOpener,
-          initialChapterIndex: entry.chapterIndex,
-          initialPageIndex: entry.pageIndex,
+          initialChapterIndex: index,
+          initialPageIndex: matched ? entry.pageIndex : 0,
           preferencesController: widget.preferences,
           progressController: widget.readingProgressController,
         ),

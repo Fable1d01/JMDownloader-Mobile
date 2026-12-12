@@ -45,7 +45,7 @@ class _MobileProfilePageState extends State<MobileProfilePage> {
   bool _hasPendingSave = false;
   bool _justSaved = false;
 
-  String _appVersion = '1.0.1';
+  String _appVersion = '1.0.6';
   int? _cacheBytes;
   bool _clearingCache = false;
 

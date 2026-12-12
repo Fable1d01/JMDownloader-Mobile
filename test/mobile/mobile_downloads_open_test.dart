@@ -9,6 +9,7 @@ import 'package:jmdownloader_app/infrastructure/jm_direct/local_file_opener.dart
 import 'package:jmdownloader_app/ui/mobile/mobile_comic_reader_page.dart';
 import 'package:jmdownloader_app/ui/mobile/mobile_downloads_page.dart';
 import 'package:jmdownloader_app/ui/mobile/mobile_theme.dart';
+import 'package:jmdownloader_app/ui/mobile/reading_progress_store.dart';
 
 import '../support/fake_download_api.dart';
 
@@ -34,7 +35,74 @@ class _RecordingFileOpener extends LocalFileOpener {
 
 void main() {
   testWidgets(
-      'MobileDownloadsPage opens images in reader, pdf/zip externally, and opens folder from menu',
+    'another batch starts on page one without losing the old chapter',
+    (tester) async {
+      final dir = Directory.systemTemp.createTempSync('jm-batch-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final chapter = Directory('${dir.path}/04_Other_P126')..createSync();
+      final png = img.encodePng(img.Image(width: 20, height: 40));
+      for (var i = 1; i <= 3; i++) {
+        File('${chapter.path}/0000$i.png').writeAsBytesSync(png);
+      }
+      final progress = ReadingProgressController();
+      progress.record(
+        ReadingProgress(
+          albumId: '123',
+          title: 'Book',
+          outputDir: dir.path,
+          outputEntries: const ['02_First_P124'],
+          chapterIndex: 0,
+          chapterTitle: 'First',
+          pageIndex: 2,
+          totalPages: 3,
+          updatedAt: DateTime.now(),
+        ),
+      );
+      final api = FakeDownloadApi()
+        ..history = [
+          DownloadTask(
+            taskId: 'later',
+            albumId: '123',
+            photoIds: const ['126'],
+            status: 'completed',
+            downloaded: 3,
+            total: 3,
+            error: '',
+            title: 'Other batch',
+            outputDir: dir.path,
+            outputEntries: const ['04_Other_P126'],
+          ),
+        ];
+      final controller = DownloadController(api: api);
+      await controller.loadHistory();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MobileDownloadsPage(
+            controller: controller,
+            readingProgressController: progress,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('已完成 (1)'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('读到 First'), findsNothing);
+      await tester.tap(find.textContaining('Other batch').first);
+      await tester.pumpAndSettle();
+      final reader = tester.widget<MobileComicReaderPage>(
+        find.byType(MobileComicReaderPage),
+      );
+      expect(reader.initialPageIndex, 0);
+      expect(progress.progressForAlbum('123')!.pageFor('124'), 2);
+      expect(progress.progressForAlbum('123')!.chapterId, '126');
+      await tester.pumpWidget(const SizedBox.shrink());
+      progress.dispose();
+      controller.dispose();
+    },
+  );
+
+  testWidgets(
+    'MobileDownloadsPage opens images in reader, pdf/zip externally, and opens folder from menu',
       (tester) async {
     final tempDir = Directory.systemTemp.createTempSync('jm_mobile_open_');
     try {

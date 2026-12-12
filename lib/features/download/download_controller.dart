@@ -90,9 +90,8 @@ class DownloadController extends ChangeNotifier {
       if (_disposed) {
         return;
       }
-      _tasks.insert(0, task);
+      _replace(task);
       _syncPolling();
-      notifyListeners();
     } catch (error) {
       if (_disposed) {
         return;

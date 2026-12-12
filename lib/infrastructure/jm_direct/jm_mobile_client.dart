@@ -245,8 +245,20 @@ class JmMobileClient {
   }
 
   /// 拉取本子详情（`/album?id=<albumId>`）。
-  Future<AlbumDetail> getAlbumDetail(String rawAlbumId) async {
-    await ensureInitialized();
+  Future<void> _ready(CancelToken? cancelToken) async {
+    if (cancelToken == null) return ensureInitialized();
+    if (cancelToken.isCancelled) throw cancelToken.cancelError!;
+    // Initialisation is shared with searches and other albums.
+    if (!_initialized) {
+      await Future.any<void>([
+        ensureInitialized(),
+        cancelToken.whenCancel.then<void>((error) => throw error),
+      ]);
+    }
+  }
+
+  Future<AlbumDetail> getAlbumDetail(String rawAlbumId, {CancelToken? cancelToken}) async {
+    await _ready(cancelToken);
     final albumId = _normalizeId(rawAlbumId);
     if (albumId.isEmpty) {
       throw const JmDirectException(
@@ -258,6 +270,7 @@ class JmMobileClient {
 
     final decoded = await requestJson(
       JmConstants.apiAlbum,
+      cancelToken: cancelToken,
       queryParameters: <String, Object?>{'id': albumId},
     );
     if (decoded is! Map<String, Object?> || decoded['name'] == null) {
@@ -541,8 +554,9 @@ class JmMobileClient {
   Future<JmPhotoDetail> getPhotoDetail(
     String rawPhotoId, {
     bool fetchScrambleId = true,
+    CancelToken? cancelToken,
   }) async {
-    await ensureInitialized();
+    await _ready(cancelToken);
     final photoId = _normalizeId(rawPhotoId);
     if (photoId.isEmpty) {
       throw const JmDirectException(
@@ -554,6 +568,7 @@ class JmMobileClient {
 
     final decoded = await requestJson(
       JmConstants.apiChapter,
+      cancelToken: cancelToken,
       queryParameters: <String, Object?>{'id': photoId},
     );
     if (decoded is! Map<String, Object?> || decoded['name'] == null) {
@@ -568,7 +583,7 @@ class JmMobileClient {
     final seriesId = decoded['series_id']?.toString() ?? '0';
     final albumId = (seriesId.isEmpty || seriesId == '0') ? photoId : seriesId;
     final scrambleId = fetchScrambleId
-        ? await getScrambleId(photoId, albumId: albumId)
+        ? await getScrambleId(photoId, albumId: albumId, cancelToken: cancelToken)
         : JmConstants.scramble220980;
 
     return JmPhotoDetail(
@@ -582,7 +597,7 @@ class JmMobileClient {
   }
 
   /// 获取图片分割阈值 `scramble_id`（带内存缓存）。
-  Future<int> getScrambleId(String rawPhotoId, {String? albumId}) async {
+  Future<int> getScrambleId(String rawPhotoId, {String? albumId, CancelToken? cancelToken}) async {
     final photoId = _normalizeId(rawPhotoId);
     final cachedByPhoto = _scrambleCache[photoId];
     if (cachedByPhoto != null) {
@@ -603,7 +618,8 @@ class JmMobileClient {
         'v': _nowSeconds().toString(),
       },
       useContentSecret: true,
-      expectJson: false,
+      cancelToken: cancelToken,
+      parse: (text) => text,
     );
 
     final match = _scramblePattern.firstMatch(text);
@@ -618,80 +634,82 @@ class JmMobileClient {
     return parsed;
   }
 
-  /// 下载指定章节图片的原始字节流，自动在图片域名间轮询容灾。
   Future<Uint8List> downloadImageBytes(
-    String photoId,
-    String imageName, {
-    String? preferredDomain,
-  }) async {
-    final domains = <String>[
-      if (preferredDomain != null && preferredDomain.isNotEmpty)
-        preferredDomain,
-      for (final d in _imageDomains)
-        if (d != preferredDomain) d,
-    ];
+    String photoId, String imageName, {String? preferredDomain, CancelToken? cancelToken}
+  ) => _downloadImage(photoId, imageName, preferredDomain, cancelToken, (bytes) async {
+    await JmImageDecoder.decodePage(bytes, scrambleId: 0, aid: 0,
+        filename: '', checkpoint: true);
+    return bytes;
+  });
 
-    Object? lastError;
+  Future<({Uint8List bytes, String extension})> downloadPage(
+    JmPhotoDetail photo, String imageName, {
+    required String outputFormat, CancelToken? cancelToken,
+  }) => _downloadImage(photo.photoId, imageName, photo.imageDomain, cancelToken,
+    (bytes) => JmImageDecoder.decodePage(
+      bytes, scrambleId: photo.scrambleId, aid: int.parse(photo.photoId),
+      filename: imageName, outputFormat: outputFormat,
+    ),
+  );
+
+  /// A 200 response is not a successful page until its contents decode.
+  Future<T> _downloadImage<T>(
+    String photoId, String imageName, String? preferredDomain,
+    CancelToken? cancelToken, Future<T> Function(Uint8List) decode,
+  ) async {
+    final domains = {
+      if (preferredDomain != null && preferredDomain.isNotEmpty) preferredDomain,
+      ..._imageDomains,
+    };
+    var reason = '没有图片线路';
+    var retryable = false;
     for (final domain in domains) {
-      final url = '$scheme://$domain/media/photos/$photoId/$imageName';
-      final cancel = CancelToken();
+      if (cancelToken?.isCancelled == true) throw cancelToken!.cancelError!;
       try {
         final resp = await _dio.get<ResponseBody>(
-          url,
-          cancelToken: cancel,
+          '$scheme://$domain/media/photos/$photoId/$imageName',
+          cancelToken: cancelToken,
           options: Options(
             responseType: ResponseType.stream,
             headers: JmConstants.imageHeaders(_apiDomains.first),
           ),
         );
         final body = resp.data;
-        if (resp.statusCode == 200 && body != null) {
-          final bytes = await JmImageLimits.read(
-            body.stream,
-            declaredLength: int.tryParse(
-              resp.headers.value('content-length') ?? '',
-            ),
-          );
-          if (bytes.isNotEmpty) return bytes;
-        } else if (body != null) {
-          await body.stream.listen(null).cancel();
+        final status = resp.statusCode ?? 0;
+        if (status != 200 || body == null) {
+          if (body != null) await body.stream.listen(null).cancel();
+          reason = 'HTTP $status';
+          retryable |= status == 0 || status == 200 || status == 408 ||
+              status == 429 || status >= 500;
+          continue;
         }
-        lastError = JmDirectException(
-          '图片下载失败 (HTTP ${resp.statusCode})',
-          statusCode: resp.statusCode ?? 0,
-        );
-      } on FormatException {
+        final bytes = await JmImageLimits.read(body.stream,
+            declaredLength: int.tryParse(resp.headers.value('content-length') ?? ''));
+        if (cancelToken?.isCancelled == true) throw cancelToken!.cancelError!;
+        return await decode(bytes);
+      } on JmImageLimitException {
         rethrow;
-      } catch (error) {
-        lastError = error;
-      } finally {
-        cancel.cancel();
+      } on FormatException {
+        reason = '图片内容无效';
+        retryable = true;
+      } on DioException catch (error) {
+        if (CancelToken.isCancel(error)) rethrow;
+        reason = _failureReason(error);
+        retryable = true;
+      } on IOException {
+        reason = '连接中断';
+        retryable = true;
       }
     }
-    throw JmDirectException('图片下载失败：$lastError');
+    throw JmDirectException('图片下载失败：$reason',
+        code: 'image_download_failed', retryable: retryable);
   }
 
-  /// 下载章节中的第 [index] 张图片并在独立 Isolate 中完成反混淆。
   Future<Uint8List> downloadAndDecodeImage(
-    JmPhotoDetail photo,
-    int index, {
-    String outputFormat = 'png',
-  }) async {
-    final imageName = photo.images[index];
-    final rawBytes = await downloadImageBytes(
-      photo.photoId,
-      imageName,
-      preferredDomain: photo.imageDomain,
-    );
-    final aid = int.tryParse(photo.photoId) ?? 0;
-    return JmImageDecoder.decodeBytesInIsolate(
-      rawBytes,
-      scrambleId: photo.scrambleId,
-      aid: aid,
-      filename: imageName,
-      outputFormat: outputFormat,
-    );
-  }
+    JmPhotoDetail photo, int index, {String outputFormat = 'png'}
+  ) async => (await downloadPage(
+    photo, photo.images[index], outputFormat: outputFormat,
+  )).bytes;
 
   /// 发送移动端 API 请求并解密 `data` 字段返回 JSON 对象。
   Future<Object?> requestJson(
@@ -700,19 +718,26 @@ class JmMobileClient {
     Map<String, Object?>? formData,
     bool isPost = false,
     bool authOnly = false,
+    CancelToken? cancelToken,
   }) async {
     final ts = _nowSeconds();
-    final body = await _requestRaw(
+    return _requestRaw<Object?>(
       path,
       queryParameters: queryParameters,
       formData: formData,
       isPost: isPost,
       authOnly: authOnly,
       timestamp: ts,
-      expectJson: true,
+      cancelToken: cancelToken,
+      parse: (body) => _decodeEnvelope(body, ts),
     );
+  }
 
-    final envelope = jsonDecode(body) as Map<String, Object?>;
+  static Object? _decodeEnvelope(String body, int ts) {
+    final envelope = jsonDecode(body);
+    if (envelope is! Map<String, Object?> || !envelope.containsKey('code')) {
+      throw const FormatException('无效的 API 响应');
+    }
     final code = envelope['code'];
     if (code != 200) {
       final errMsg = envelope['errorMsg']?.toString() ?? 'API 返回错误 ($code)';
@@ -723,6 +748,7 @@ class JmMobileClient {
       );
     }
 
+    if (!envelope.containsKey('data')) throw const FormatException('缺少 API 数据');
     final encoded = envelope['data'];
     if (encoded is! String || encoded.isEmpty) {
       return encoded;
@@ -731,7 +757,7 @@ class JmMobileClient {
     return jsonDecode(plainJson);
   }
 
-  Future<String> _requestRaw(
+  Future<T> _requestRaw<T>(
     String path, {
     Map<String, Object?>? queryParameters,
     Map<String, Object?>? formData,
@@ -739,7 +765,8 @@ class JmMobileClient {
     bool authOnly = false,
     bool useContentSecret = false,
     int? timestamp,
-    required bool expectJson,
+    CancelToken? cancelToken,
+    required T Function(String) parse,
   }) async {
     final ts = timestamp ?? _nowSeconds();
     final secret = useContentSecret
@@ -764,6 +791,7 @@ class JmMobileClient {
         ? [_authDomain]
         : List<String>.of(_apiDomains);
     for (final domain in destinations) {
+      if (cancelToken?.isCancelled == true) throw cancelToken!.cancelError!;
       final uri = Uri.parse('$scheme://$domain').replace(path: path);
       final url = uri.toString();
       final outgoing = epoch == _cookieEpoch ? _jar.forRequest(uri) : const [];
@@ -776,6 +804,7 @@ class JmMobileClient {
         final Response<String> resp = isPost
             ? await _dio.post<String>(
                 url,
+                cancelToken: cancelToken,
                 queryParameters: queryParameters,
                 data: formData,
                 options: Options(
@@ -787,6 +816,7 @@ class JmMobileClient {
               )
             : await _dio.get<String>(
                 url,
+                cancelToken: cancelToken,
                 queryParameters: queryParameters,
                 options: Options(
                   headers: scopedHeaders,
@@ -805,20 +835,20 @@ class JmMobileClient {
         }
 
         final text = resp.data ?? '';
-        if (expectJson && !text.trimLeft().startsWith('{')) {
-          throw JmDirectException(
-            statusCode >= 400 ? 'HTTP $statusCode' : '返回非 JSON 内容',
-            statusCode: statusCode,
-          );
+        if (statusCode >= 400 && !text.trimLeft().startsWith('{')) {
+          throw JmDirectException('HTTP $statusCode', statusCode: statusCode);
         }
+        final decoded = parse(text);
         if (epoch == _cookieEpoch && statusCode >= 200 && statusCode < 300) {
           _jar.capture(uri, resp.headers['set-cookie'] ?? const []);
           if (domain == _authDomain && path == JmConstants.apiSetting) {
             _authSettingReady = true;
           }
         }
-        return text;
+        return decoded;
       } catch (error) {
+        if (error is DioException && CancelToken.isCancel(error)) rethrow;
+        if (error is JmDirectException && error.code == 'api_error') rethrow;
         final reason = _failureReason(error);
         if (authenticated) {
           throw JmDirectException(
@@ -840,6 +870,7 @@ class JmMobileClient {
 
   static String _failureReason(Object error) {
     if (error is JmDirectException) return error.message;
+    if (error is FormatException) return '响应内容损坏';
     if (error is! DioException) return '请求异常';
     final cause = error.error;
     if (cause is SocketException &&

@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:path/path.dart' as p;
 
 import '../../app/error_text.dart';
 import '../../features/album_detail/models.dart';
+import 'jm_chapter_manifest.dart';
 import 'jm_direct_api.dart';
 import 'jm_direct_store.dart';
 import 'jm_download_layout.dart';
@@ -44,6 +46,7 @@ class JmDownloadEngine implements JmDownloadBackend {
     required JmMobileClient client,
     required JmDirectStore settingsStore,
     JmTaskStore? taskStore,
+    this.onDownloadCompleted,
     required String defaultDownloadDir,
     JmForegroundServiceBridge foregroundBridge =
         const NoopForegroundServiceBridge(),
@@ -53,6 +56,8 @@ class JmDownloadEngine implements JmDownloadBackend {
         _defaultDownloadDir = defaultDownloadDir,
         _foregroundBridge = foregroundBridge;
 
+  /// The library is a derived cache. Its availability cannot change a committed task.
+  final Future<void> Function(DownloadTask task)? onDownloadCompleted;
   final JmMobileClient _client;
   final JmDirectStore _settingsStore;
   final JmTaskStore _taskStore;
@@ -126,6 +131,46 @@ class JmDownloadEngine implements JmDownloadBackend {
     }
   }
 
+  // Android can expose the same app directory as /data/user/0 and /data/data.
+  // Running jobs store the resolved path, queued jobs may still use the alias.
+  static Future<String> _rootIdentity(String path) async {
+    if (path.isEmpty) return path;
+    try {
+      return await Directory(path).resolveSymbolicLinks();
+    } on FileSystemException {
+      // A queued job may not have created its download directory yet.
+      return path;
+    }
+  }
+
+  Future<DownloadTask?> _activeMatch(DownloadTask candidate) async {
+    final ids = candidate.photoIds.toSet();
+    String? root;
+    for (var i = 0; i < _tasks.length; i++) {
+      final other = _tasks[i];
+      if (other.isTerminal ||
+          other.status == 'cancel_pending' ||
+          other.albumId != candidate.albumId ||
+          other.imageFormat != candidate.imageFormat ||
+          other.outputFormat != candidate.outputFormat ||
+          (candidate.outputFormat != 'images' && other.merge != candidate.merge) ||
+          ids.length != other.photoIds.length ||
+          !ids.containsAll(other.photoIds)) {
+        continue;
+      }
+      if (!p.equals(other.downloadRoot, candidate.downloadRoot)) {
+        root ??= await _rootIdentity(candidate.downloadRoot);
+        if (!p.equals(root, await _rootIdentity(other.downloadRoot))) continue;
+      }
+      // Commands are serialized, but the worker may finish during path lookup.
+      final current = _tasks[i];
+      if (!current.isTerminal && current.status != 'cancel_pending') {
+        return current;
+      }
+    }
+    return null;
+  }
+
   @override
   Future<DownloadTask> createDownload(
     String albumId,
@@ -165,6 +210,8 @@ class JmDownloadEngine implements JmDownloadBackend {
       merge: resolvedMerge,
     );
 
+    final active = await _activeMatch(task);
+    if (active != null) return active;
     await _taskStore.upsert(task);
     _tasks.insert(0, task);
     _pendingQueue.add(taskId);
@@ -216,15 +263,38 @@ class JmDownloadEngine implements JmDownloadBackend {
       _cancelTokens[taskId]?.cancel();
     }
     final cancelled = _copyTask(current, status: 'cancelled', finishedAt: _nowSeconds());
+    // Do not advertise a durable cancellation before the journal acknowledges it.
+    // Keep a failed write actionable even after the network workers have exited.
+    final pending = _copyTask(current, status: 'cancel_pending', error: '正在保存取消状态');
+    _tasks[idx] = pending;
+    try {
+      try {
+        await _taskStore.upsert(cancelled);
+      } on FileSystemException {
+        await _taskStore.upsert(cancelled);
+      }
+    } catch (_) {
+      const message = '任务已停止，取消状态未保存。重启后可能续传，请再次点击取消。';
+      _tasks[idx] = _copyTask(pending, error: message);
+      throw const JmDirectException(message, code: 'cancel_not_saved');
+    }
     _tasks[idx] = cancelled;
-    await _taskStore.upsert(cancelled);
     if (!_disposed) await _foregroundBridge.onTaskFinished(cancelled);
     await _notifyIdleIfNeeded();
     return cancelled;
   });
 
   @override
-  Future<DownloadTask> retryDownload(String taskId) => _command(() async {
+  Future<DownloadTask> retryDownload(String taskId) async {
+    // A draining worker must not hold the command queue for unrelated albums.
+    await _commands;
+    if (_tasks.any((t) => t.taskId == taskId && t.isTerminal)) {
+      await _runningFutures[taskId];
+    }
+    return _command(() => _retryStopped(taskId));
+  }
+
+  Future<DownloadTask> _retryStopped(String taskId) async {
     await _ensureLoaded();
     final idx = _tasks.indexWhere((t) => t.taskId == taskId);
     if (idx < 0) {
@@ -245,7 +315,11 @@ class JmDownloadEngine implements JmDownloadBackend {
       );
     }
 
-    await _runningFutures[taskId];
+    final active = await _activeMatch(current);
+    if (active != null) return active;
+    if (_runningIds.contains(taskId)) {
+      throw const JmDirectException('任务尚未停止，请稍后重试');
+    }
     final requeued = _copyTask(
       current,
       status: 'queued',
@@ -257,7 +331,31 @@ class JmDownloadEngine implements JmDownloadBackend {
     _pendingQueue.add(taskId);
     unawaited(_pumpQueue());
     return requeued;
-  });
+  }
+
+  /// Reserve just this album using the scheduler's existing exclusion set.
+  /// Downloads submitted during the operation queue normally and start later.
+  Future<bool> withIdleAlbum(
+    String albumId,
+    Future<void> Function() operation,
+  ) async {
+    final reserved = await _command(() async {
+      await _ensureLoaded();
+      if (_disposed ||
+          _tasks.any((task) => task.albumId == albumId && !task.isTerminal)) {
+        return false;
+      }
+      return _runningAlbums.add(albumId);
+    });
+    if (!reserved) return false;
+    try {
+      await operation();
+      return true;
+    } finally {
+      _runningAlbums.remove(albumId);
+      unawaited(_pumpQueue());
+    }
+  }
 
   @override
   Future<void> deleteDownload(String taskId) => _command(() async {
@@ -326,6 +424,23 @@ class JmDownloadEngine implements JmDownloadBackend {
     }
   }
 
+  // One Dio token per operation: completed pages must not stay attached
+  // to a single long-lived cancellation future for an entire book.
+  Future<T> _request<T>(
+    String taskId, Future<T> Function(CancelToken) request,
+  ) async {
+    _checkCancelled(taskId);
+    final owner = _cancelTokens[taskId]!;
+    final token = CancelToken();
+    void cancel() => token.cancel();
+    owner.addListener(cancel);
+    try {
+      return await request(token);
+    } finally {
+      owner.removeListener(cancel);
+    }
+  }
+
   Future<void> _runTask(String taskId, String albumId) async {
     final cancelToken = JmPackageCancelToken();
     _cancelTokens[taskId] = cancelToken;
@@ -350,7 +465,8 @@ class JmDownloadEngine implements JmDownloadBackend {
       if (!RegExp(r'^[0-9]{1,20}$').hasMatch(albumId)) {
         throw const JmDirectException('无效的本地相册 ID', retryable: false);
       }
-      final album = await _client.getAlbumDetail(albumId);
+      final album = await _request(taskId,
+          (token) => _client.getAlbumDetail(albumId, cancelToken: token));
       _checkCancelled(taskId);
 
       task = await _updateTask(
@@ -366,7 +482,8 @@ class JmDownloadEngine implements JmDownloadBackend {
       var totalImages = 0;
       for (final episode in targetEpisodes) {
         _checkCancelled(taskId);
-        final photo = await _client.getPhotoDetail(episode.photoId);
+        final photo = await _request(taskId,
+            (token) => _client.getPhotoDetail(episode.photoId, cancelToken: token));
         _checkCancelled(taskId);
         if (photo.images.isEmpty) {
           throw JmDirectException('章节 ${episode.photoId} 没有返回任何页面，请稍后重试',
@@ -419,6 +536,7 @@ class JmDownloadEngine implements JmDownloadBackend {
       await _reportProgress(task);
 
       final jobs = <_ImageJob>[];
+      final manifests = <String, JmChapterManifest>{};
       final chapterGroups = <String, List<_ImageJob>>{};
       for (final entry in photos) {
         final chapterFolder = JmDownloadLayout.chapterName(entry.episode);
@@ -426,13 +544,18 @@ class JmDownloadEngine implements JmDownloadBackend {
           '${workRoot.path}${Platform.pathSeparator}$chapterFolder',
         );
 
+        final manifest = task.outputFormat == 'images'
+            ? await JmChapterManifest.prepare(root, chapterDir, entry.photo.images)
+            : null;
+        if (manifest != null) manifests[chapterFolder] = manifest;
+        _checkCancelled(taskId);
         final list = chapterGroups.putIfAbsent(
           chapterFolder,
           () => <_ImageJob>[],
         );
         for (var i = 0; i < entry.photo.images.length; i++) {
           final imageName = entry.photo.images[i];
-          final pageStem = (i + 1).toString().padLeft(5, '0');
+          final pageStem = manifest?.stems[i] ?? (i + 1).toString().padLeft(5, '0');
           final job = _ImageJob(
             chapterFolder: chapterFolder,
             photo: entry.photo,
@@ -453,7 +576,10 @@ class JmDownloadEngine implements JmDownloadBackend {
         var completedCount = 0;
         DateTime? lastProgressSync;
 
-        Future<void> worker() async {
+        Object? firstFailure;
+        StackTrace? failureTrace;
+
+        Future<void> consume() async {
           while (true) {
             _checkCancelled(taskId);
             if (nextJobIndex >= jobs.length) {
@@ -483,14 +609,41 @@ class JmDownloadEngine implements JmDownloadBackend {
           }
         }
 
+        Future<void> worker() async {
+          try {
+            await consume();
+          } catch (error, trace) {
+            if (firstFailure == null) {
+              firstFailure = error;
+              failureTrace = trace;
+              // Abort other in-flight requests, but preserve the real failure.
+              cancelToken.cancel();
+            }
+          }
+        }
+
         final workerCount =
             imageConcurrency < jobs.length ? imageConcurrency : jobs.length;
         await Future.wait(
           List<Future<void>>.generate(workerCount, (_) => worker()),
         );
+        if (firstFailure != null) {
+          Error.throwWithStackTrace(firstFailure!, failureTrace!);
+        }
       }
 
       _checkCancelled(taskId);
+      // Only replace the previous reading order after every page succeeded.
+      for (final entry in manifests.entries) {
+        _checkCancelled(taskId);
+        await entry.value.publish(
+          root,
+          effectiveImageFormat,
+          [for (final job in chapterGroups[entry.key]!) p.basename(job.targetFile.path)],
+          albumId: albumId,
+          photoId: chapterIdFromEntry(entry.key),
+        );
+      }
       if (task.outputFormat == 'zip' || task.outputFormat == 'pdf') {
         await albumDir.create(recursive: true);
         final packagingPhase =
@@ -651,6 +804,7 @@ class JmDownloadEngine implements JmDownloadBackend {
           t,
           status: 'completed',
           outputEntries: List.unmodifiable(outputEntries),
+          resolvedPhotoIds: List.unmodifiable(targetEpisodes.map((e) => e.photoId)),
           downloaded: totalImages,
           total: totalImages,
           finishedAt: _nowSeconds(),
@@ -658,9 +812,15 @@ class JmDownloadEngine implements JmDownloadBackend {
       );
       if (!_disposed && finished != null) {
         await _foregroundBridge.onTaskFinished(finished);
+        final index = onDownloadCompleted;
+        if (index != null) {
+          // The library serializes updates with full scans. Release the download
+          // slot immediately, even if a large refresh is still running.
+          unawaited(Future.sync(() => index(finished)).catchError((Object _) {}));
+        }
       }
     } on _TaskStoppedException {
-      // Explicit cancellation is already durable. A suspended task stays runnable.
+      // The cancel command owns persistence. Suspended tasks stay runnable.
       return;
     } catch (error) {
       if (_disposed || _cancelRequested.contains(taskId)) return;
@@ -691,7 +851,8 @@ class JmDownloadEngine implements JmDownloadBackend {
   }
 
   void _checkCancelled(String taskId) {
-    if (_disposed || _cancelRequested.contains(taskId)) {
+    if (_disposed || _cancelRequested.contains(taskId) ||
+        _cancelTokens[taskId]?.isCancelled == true) {
       throw const _TaskStoppedException();
     }
   }
@@ -729,7 +890,7 @@ class JmDownloadEngine implements JmDownloadBackend {
   }) async {
     if (_disposed || _cancelRequested.contains(current.taskId)) return;
     await _foregroundBridge.onProgress(
-      activeCount: _tasks.where((t) => !t.isTerminal).length,
+      activeCount: _tasks.where((t) => !t.isTerminal && t.status != 'cancel_pending').length,
       downloaded: current.downloaded,
       total: current.total,
       currentTitle:
@@ -739,7 +900,7 @@ class JmDownloadEngine implements JmDownloadBackend {
   }
 
   Future<void> _notifyIdleIfNeeded() async {
-    if (!_disposed && _tasks.every((t) => t.isTerminal)) {
+    if (!_disposed && _tasks.every((t) => t.isTerminal || t.status == 'cancel_pending')) {
       await _foregroundBridge.onIdle();
     }
   }
@@ -792,8 +953,19 @@ class JmDownloadEngine implements JmDownloadBackend {
     // Limit simultaneous full-size buffers across all albums, including checkpoints.
     if (_activeImages >= maxMobileImageThreads) {
       final waiter = Completer<void>();
+      final owner = _cancelTokens[taskId]!;
+      void cancelWait() {
+        if (_imageWaiters.remove(waiter)) {
+          waiter.completeError(const _TaskStoppedException());
+        }
+      }
       _imageWaiters.addLast(waiter);
-      await waiter.future;
+      owner.addListener(cancelWait);
+      try {
+        await waiter.future;
+      } finally {
+        owner.removeListener(cancelWait);
+      }
     } else {
       _activeImages++;
     }
@@ -836,27 +1008,47 @@ class JmDownloadEngine implements JmDownloadBackend {
           // An incomplete checkpoint is downloaded again.
         }
       }
-      final raw = await _client.downloadImageBytes(
-        job.photo.photoId,
-        job.imageName,
-        preferredDomain: job.photo.imageDomain,
-      );
-      _checkCancelled(taskId);
-      final page = await JmImageDecoder.decodePage(
-        raw,
-        scrambleId: job.photo.scrambleId,
-        aid: int.parse(job.photo.photoId),
-        filename: job.imageName,
-        outputFormat: format,
-      );
+      Future<({List<int> bytes, String extension})> fetch() => _request(taskId,
+          (token) => _client.downloadPage(job.photo, job.imageName,
+              outputFormat: format, cancelToken: token));
+      late final ({List<int> bytes, String extension}) page;
+      try {
+        page = await fetch();
+      } on JmDirectException catch (error) {
+        if (!error.retryable || error.code != 'image_download_failed') rethrow;
+        _checkCancelled(taskId);
+        final retry = Completer<void>();
+        final timer = Timer(const Duration(milliseconds: 350), retry.complete);
+        final owner = _cancelTokens[taskId]!;
+        void wake() {
+          if (!retry.isCompleted) retry.complete();
+        }
+        owner.addListener(wake);
+        try {
+          await retry.future;
+        } finally {
+          timer.cancel();
+          owner.removeListener(wake);
+        }
+        page = await fetch();
+      }
       _checkCancelled(taskId);
       final target = await root.outputFile('${job.pathStem}.${page.extension}');
       await target.parent.create(recursive: true);
       final part = File('${target.path}.part');
-      await part.writeAsBytes(page.bytes, flush: true);
-      await root.outputFile(target.path);
-      _checkCancelled(taskId);
-      job.targetFile = await part.rename(target.path);
+      try {
+        await part.writeAsBytes(page.bytes, flush: true);
+        await root.outputFile(target.path);
+        _checkCancelled(taskId);
+        job.targetFile = await part.rename(target.path);
+      } catch (_) {
+        try {
+          await part.delete();
+        } on FileSystemException {
+          // Keep the original write or cancellation error.
+        }
+        rethrow;
+      }
     } finally {
       if (_imageWaiters.isEmpty) {
         _activeImages--;
@@ -896,6 +1088,7 @@ class JmDownloadEngine implements JmDownloadBackend {
     String? downloadRoot,
     String? imageFormat,
     List<String>? outputEntries,
+    List<String>? resolvedPhotoIds,
     double? startedAt,
     Object? finishedAt = _omit,
   }) {
@@ -914,6 +1107,7 @@ class JmDownloadEngine implements JmDownloadBackend {
       downloadRoot: downloadRoot ?? t.downloadRoot,
       imageFormat: imageFormat ?? t.imageFormat,
       outputEntries: outputEntries ?? t.outputEntries,
+      resolvedPhotoIds: resolvedPhotoIds ?? t.resolvedPhotoIds,
       merge: t.merge,
       startedAt: startedAt ?? t.startedAt,
       finishedAt: identical(finishedAt, _omit)

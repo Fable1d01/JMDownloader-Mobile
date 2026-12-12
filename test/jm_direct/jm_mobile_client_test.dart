@@ -25,6 +25,81 @@ String _domainList(List<String> hosts) => JmCrypto.encodeRespData(
 );
 
 void main() {
+  test('invalid JSON and encrypted data rotate, business errors do not', () async {
+    final dio = Dio();
+    final hosts = <String>[];
+    var business = false;
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+      hosts.add(options.uri.host);
+      final body = business ? '{"code":404,"errorMsg":"gone"}' : switch (options.uri.host) {
+        'a.test' => '{"code":',
+        'b.test' => '{"code":200,"data":"not valid!"}',
+        _ => '{"code":200,"data":{"name":"valid"}}',
+      };
+      handler.resolve(Response<String>(requestOptions:options,statusCode:200,data:body));
+    }));
+    final client = JmMobileClient(dio:dio,apiDomains:['a.test','b.test','c.test'],
+        autoUpdateDomains:false);
+    addTearDown(client.close);
+    expect(await client.requestJson('/album'),{'name':'valid'});
+    expect(hosts,['a.test','b.test','c.test']);
+    hosts.clear();
+    business=true;
+    await expectLater(client.requestJson('/album'), throwsA(isA<JmDirectException>()
+        .having((e)=>e.statusCode,'code',404)));
+    expect(hosts,['a.test']);
+  });
+
+  test('bad image bodies rotate before accepting bytes, size violations stop', () async {
+    final dio = Dio();
+    final hosts = <String>[];
+    var oversized = false;
+    final png = img.encodePng(img.Image(width:16,height:16));
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+      hosts.add(options.uri.host);
+      final body = switch (options.uri.host) {
+        'a.test' => utf8.encode('<html>not a page</html>'),
+        'b.test' => png.sublist(0, 16),
+        _ => png,
+      };
+      handler.resolve(Response<ResponseBody>(requestOptions:options,statusCode:200,
+          data:ResponseBody.fromBytes(body,200),
+          headers: Headers.fromMap({if (oversized) 'content-length':['20000000']})));
+    }));
+    final client=JmMobileClient(dio:dio,imageDomains:['a.test','b.test','c.test']);
+    addTearDown(client.close);
+    expect(await client.downloadImageBytes('1','1.png'),png);
+    expect(hosts,['a.test','b.test','c.test']);
+    hosts.clear();
+    oversized = true;
+    await expectLater(client.downloadImageBytes('1','1.png'),throwsFormatException);
+    expect(hosts,['a.test']);
+  });
+
+  test('cancel while streaming stops immediately without another host', () async {
+    final server=await HttpServer.bind(InternetAddress.loopbackIPv4,0);
+    final token=CancelToken();
+    var hits=0;
+    server.listen((r) async {
+      hits++;
+      r.response.add([0,1,2]);
+      await r.response.flush();
+      await Future<void>.delayed(const Duration(milliseconds:80));
+      token.cancel();
+    });
+    final client=JmMobileClient(scheme:'http',imageDomains:[
+      '127.0.0.1:${server.port}', 'localhost:${server.port}']);
+    try {
+      await expectLater(client.downloadImageBytes('1','1.png',cancelToken:token)
+          .timeout(const Duration(seconds:3)),throwsA(isA<DioException>()
+              .having(CancelToken.isCancel,'cancelled',true)));
+      expect(hits,1);
+    } finally {
+      client.close();
+      await server.close(force:true);
+    }
+  });
+
   test(
     'discovery rotates public reads while account requests stay pinned',
     () async {

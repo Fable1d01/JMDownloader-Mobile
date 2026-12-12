@@ -14,7 +14,7 @@ Future<bool> showMobileConfirmDialog(
     context: context,
     builder: (dialogContext) => AlertDialog(
       title: Text(title),
-      content: Text(content),
+      content: SingleChildScrollView(child: Text(content)),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(dialogContext).pop(false),

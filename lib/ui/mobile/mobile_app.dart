@@ -20,6 +20,7 @@ import '../../infrastructure/jm_direct/jm_download_engine.dart';
 import '../../infrastructure/jm_direct/jm_foreground_bridge.dart';
 import '../../infrastructure/jm_direct/jm_mobile_client.dart';
 import '../../infrastructure/jm_direct/jm_task_store.dart';
+import '../../infrastructure/jm_direct/local_library.dart';
 import 'mobile_preferences.dart';
 import 'mobile_shell.dart';
 import 'mobile_theme.dart';
@@ -31,6 +32,7 @@ class _MobileRuntime {
   const _MobileRuntime({
     required this.api,
     required this.engine,
+    required this.library,
     required this.historyStore,
     required this.preferencesController,
     required this.readingProgressController,
@@ -38,6 +40,7 @@ class _MobileRuntime {
 
   final JmDirectApi api;
   final JmDownloadEngine engine;
+  final LocalLibrary library;
   final SearchHistoryStore historyStore;
   final MobilePreferencesController preferencesController;
   final ReadingProgressController readingProgressController;
@@ -87,12 +90,19 @@ class _MobileJmBootstrapState extends State<MobileJmBootstrap> {
     final JmForegroundServiceBridge foregroundBridge = Platform.isAndroid
         ? AndroidForegroundServiceBridge()
         : const NoopForegroundServiceBridge();
+    late final LocalLibrary library;
     final engine = JmDownloadEngine(
+      onDownloadCompleted: (task) => library.record(task),
       client: client,
       settingsStore: store,
       taskStore: taskStore,
       defaultDownloadDir: defaultDownloadDir,
       foregroundBridge: foregroundBridge,
+    );
+    library = LocalLibrary(
+      directory: dataDir,
+      defaultRoot: defaultDownloadDir,
+      withIdleAlbum: engine.withIdleAlbum,
     );
     final api = JmDirectApi(
       client: client,
@@ -109,11 +119,13 @@ class _MobileJmBootstrapState extends State<MobileJmBootstrap> {
     await Future.wait([
       preferencesController.load(),
       readingProgressController.load(),
+      library.restore(),
     ]);
 
     final runtime = _MobileRuntime(
       api: api,
       engine: engine,
+      library: library,
       historyStore: historyStore,
       preferencesController: preferencesController,
       readingProgressController: readingProgressController,
@@ -122,6 +134,7 @@ class _MobileJmBootstrapState extends State<MobileJmBootstrap> {
       preferencesController.dispose();
       readingProgressController.dispose();
       engine.dispose();
+      library.dispose();
       api.close();
       return runtime;
     }
@@ -132,6 +145,7 @@ class _MobileJmBootstrapState extends State<MobileJmBootstrap> {
       preferencesController.dispose();
       readingProgressController.dispose();
       engine.dispose();
+      library.dispose();
       api.close();
       _runtime = null;
       rethrow;
@@ -146,7 +160,7 @@ class _MobileJmBootstrapState extends State<MobileJmBootstrap> {
       _previousShutdown = runtime.engine.shutdown().then<void>(
         (_) {},
         onError: (Object _) {},
-      );
+      ).then((_) => runtime.library.idle).whenComplete(runtime.library.dispose);
       runtime.preferencesController.dispose();
       runtime.readingProgressController.dispose();
       runtime.api.close();
@@ -210,6 +224,7 @@ class _MobileJmBootstrapState extends State<MobileJmBootstrap> {
         }
         return MobileJmApp(
           albumApi: runtime.api,
+          library: runtime.library,
           authApi: runtime.api,
           downloadApi: runtime.api,
           searchApi: runtime.api,
@@ -284,6 +299,7 @@ class MobileJmApp extends StatefulWidget {
     required this.searchApi,
     required this.settingsApi,
     this.searchHistoryStore,
+    this.library,
     this.preferencesController,
     this.readingProgressController,
     this.imageHeadersProvider,
@@ -296,6 +312,7 @@ class MobileJmApp extends StatefulWidget {
   final SearchApi searchApi;
   final SettingsApi settingsApi;
   final SearchHistoryStore? searchHistoryStore;
+  final LocalLibrary? library;
   final MobilePreferencesController? preferencesController;
   final ReadingProgressController? readingProgressController;
   final Map<String, String> Function(String url)? imageHeadersProvider;
@@ -372,6 +389,7 @@ class _MobileJmAppState extends State<MobileJmApp> {
 
             final shell = MobileShell(
               albumApi: widget.albumApi,
+              library: widget.library,
               downloadController: _downloadController,
               favoritesController: _favoritesController,
               searchController: _searchController,

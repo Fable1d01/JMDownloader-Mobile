@@ -32,7 +32,7 @@ class _StubAlbumApi implements AlbumApi {
 
 void main() {
   testWidgets(
-      'MobileJmApp renders 4-tab NavigationBar on phone, queue badge, lazy auth, and theme switch',
+      'MobileJmApp renders 5-tab NavigationBar on phone, queue badge, lazy auth, and theme switch',
       (tester) async {
     tester.view.physicalSize = const Size(412, 915);
     tester.view.devicePixelRatio = 1.0;
@@ -70,11 +70,23 @@ void main() {
     expect(find.text('发现'), findsNWidgets(2)); // AppBar + NavigationBar
     expect(find.text('收藏'), findsOneWidget);
     expect(find.text('下载'), findsOneWidget);
+    expect(find.text('书库'), findsOneWidget);
     expect(find.text('我的'), findsOneWidget);
     // 下载 Tab 角标显示活动任务数 1。
     expect(find.text('1'), findsOneWidget);
 
     // 切到收藏前不会请求认证状态。
+    expect(authApi.favoriteRequests, isEmpty);
+
+    await tester.tap(find.text('书库'));
+    await tester.pumpAndSettle();
+    expect(find.text('本地书库'), findsOneWidget);
+    await tester.tap(find.byTooltip('多选'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 0 部'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('本地书库'), findsOneWidget);
     expect(authApi.favoriteRequests, isEmpty);
 
     // 切换到「我的」Tab 并滚动到外观区域切换为深色模式。
@@ -113,11 +125,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(NavigationRail), findsOneWidget);
+    expect(find.text('书库'), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
   });
 
   testWidgets(
-      'MobileProfilePage auto-saves settings changes and shows v1.0.1 without Material 3 text',
+      'MobileProfilePage auto-saves settings changes and shows v1.0.6 without Material 3 text',
       (tester) async {
     tester.view.physicalSize = const Size(412, 915);
     tester.view.devicePixelRatio = 1.0;
@@ -185,12 +198,12 @@ void main() {
     );
     await tester.ensureVisible(find.text('开源许可'));
     await tester.pumpAndSettle();
-    expect(find.text('Android v1.0.1'), findsOneWidget);
+    expect(find.text('Android v1.0.6'), findsOneWidget);
     expect(find.textContaining('原生 Material 3'), findsNothing);
 
     await tester.tap(find.text('开源许可'));
     await tester.pumpAndSettle();
-    expect(find.text('1.0.1'), findsOneWidget);
+    expect(find.text('1.0.6'), findsOneWidget);
     expect(find.text('0.1.0'), findsNothing);
   });
 

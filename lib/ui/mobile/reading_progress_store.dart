@@ -5,6 +5,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../../features/album_detail/models.dart';
+import '../../infrastructure/jm_direct/local_file_opener.dart';
+
 /// 单本漫画的本地阅读进度快照。
 class ReadingProgress {
   const ReadingProgress({
@@ -14,6 +17,8 @@ class ReadingProgress {
     required this.outputDir,
     this.outputEntries = const [],
     this.imageFormat = '',
+    this.photoId = '',
+    this.pagesByPhoto = const {},
     required this.chapterIndex,
     required this.chapterTitle,
     required this.pageIndex,
@@ -27,11 +32,78 @@ class ReadingProgress {
   final String outputDir;
   final List<String> outputEntries;
   final String imageFormat;
+  final String photoId;
+  final Map<String, int> pagesByPhoto;
   final int chapterIndex;
   final String chapterTitle;
   final int pageIndex;
   final int totalPages;
   final DateTime updatedAt;
+
+  // v1 progress used the index within that download, not the album catalog.
+  String get chapterId {
+    if (photoId.isNotEmpty) return photoId;
+    if (chapterIndex < 0 || chapterIndex >= outputEntries.length) return '';
+    return chapterIdFromEntry(outputEntries[chapterIndex]);
+  }
+
+  int? pageFor(String id) {
+    if (id.isEmpty) return null;
+    return id == chapterId ? pageIndex : pagesByPhoto[id];
+  }
+
+  ReadingProgress withPrevious(ReadingProgress? previous) {
+    final pages = <String, int>{
+      ...?previous?.pagesByPhoto,
+      if (previous != null && previous.chapterId.isNotEmpty)
+        previous.chapterId: previous.pageIndex,
+      ...pagesByPhoto,
+    };
+    if (chapterId.isNotEmpty) {
+      pages.remove(chapterId);
+      pages[chapterId] = pageIndex;
+    }
+    return ReadingProgress(
+      albumId: albumId,
+      title: title,
+      coverUrl: coverUrl,
+      outputDir: outputDir,
+      outputEntries: outputEntries,
+      imageFormat: imageFormat,
+      photoId: chapterId,
+      pagesByPhoto: Map.unmodifiable(pages),
+      chapterIndex: chapterIndex,
+      chapterTitle: chapterTitle,
+      pageIndex: pageIndex,
+      totalPages: totalPages,
+      updatedAt: updatedAt,
+    );
+  }
+
+  bool appliesTo(DownloadTask task) => chapterId.isNotEmpty
+      ? task.coversChapter(chapterId)
+      : task.outputDir == outputDir &&
+            listEquals(task.outputEntries, outputEntries);
+
+  /// Only resume a known chapter. An index from another batch is meaningless.
+  int findChapter(List<LocalComicChapter> chapters) {
+    if (chapterId.isNotEmpty) {
+      return chapters.indexWhere((chapter) => chapter.photoId == chapterId);
+    }
+    return uniqueLegacyChapter(chapters, chapterTitle);
+  }
+
+  int lastReadIn(List<LocalComicChapter> chapters) {
+    final byId = {
+      for (final (index, chapter) in chapters.indexed)
+        if (chapter.photoId.isNotEmpty) chapter.photoId: index,
+    };
+    for (final id in pagesByPhoto.keys.toList().reversed) {
+      final index = byId[id];
+      if (index != null) return index;
+    }
+    return 0;
+  }
 
   String get summaryLabel {
     final chapterPart = chapterTitle.trim().isEmpty
@@ -50,6 +122,8 @@ class ReadingProgress {
     'output_dir': outputDir,
     if (outputEntries.isNotEmpty) 'output_entries': outputEntries,
     if (imageFormat.isNotEmpty) 'image_format': imageFormat,
+    if (chapterId.isNotEmpty) 'photo_id': chapterId,
+    if (pagesByPhoto.isNotEmpty) 'pages_by_photo': pagesByPhoto,
     'chapter_index': chapterIndex,
     'chapter_title': chapterTitle,
     'page_index': pageIndex,
@@ -66,16 +140,25 @@ class ReadingProgress {
     if (albumId.trim().isEmpty || outputDir.trim().isEmpty) {
       return null;
     }
-    final updatedAt = DateTime.tryParse(raw['updated_at'] as String? ?? '') ??
+    final updatedAt =
+        DateTime.tryParse(raw['updated_at'] as String? ?? '') ??
         DateTime.fromMillisecondsSinceEpoch(0);
     return ReadingProgress(
       albumId: albumId.trim(),
       title: raw['title'] as String? ?? '',
       coverUrl: raw['cover_url'] as String? ?? '',
       outputDir: outputDir,
-      outputEntries:
-          (raw['output_entries'] as List<Object?>? ?? const []).whereType<String>().toList(),
+      outputEntries: (raw['output_entries'] as List<Object?>? ?? const [])
+          .whereType<String>()
+          .toList(),
       imageFormat: raw['image_format'] as String? ?? '',
+      photoId: raw['photo_id'] as String? ?? '',
+      pagesByPhoto: Map.unmodifiable({
+        if (raw['pages_by_photo'] is Map)
+          for (final item in (raw['pages_by_photo'] as Map).entries)
+            if (item.key is String && item.value is int && item.value >= 0)
+              item.key as String: item.value as int,
+      }),
       chapterIndex: (raw['chapter_index'] as num?)?.toInt() ?? 0,
       chapterTitle: raw['chapter_title'] as String? ?? '',
       pageIndex: (raw['page_index'] as num?)?.toInt() ?? 0,
@@ -157,7 +240,7 @@ class JsonFileReadingProgressStore implements ReadingProgressStore {
     await _directory.create(recursive: true);
     final part = File('${_file.path}.part');
     final payload = <String, Object?>{
-      'version': 1,
+      'version': 2,
       'entries': entries.map((e) => e.toJson()).toList(growable: false),
     };
     await part.writeAsBytes(utf8.encode(jsonEncode(payload)), flush: true);
@@ -176,6 +259,8 @@ class ReadingProgressController extends ChangeNotifier {
   final List<ReadingProgress> _entries = <ReadingProgress>[];
   Timer? _debounce;
   bool _dirty = false;
+  int _failures = 0;
+  Future<void> _saving = Future.value();
   bool _disposed = false;
 
   List<ReadingProgress> get recent =>
@@ -228,6 +313,7 @@ class ReadingProgressController extends ChangeNotifier {
     if (_disposed || entry.albumId.trim().isEmpty) {
       return;
     }
+    entry = entry.withPrevious(progressForAlbum(entry.albumId));
     _entries.removeWhere((e) => e.albumId == entry.albumId);
     _entries.insert(0, entry);
     if (_entries.length > maxEntries) {
@@ -241,22 +327,30 @@ class ReadingProgressController extends ChangeNotifier {
     });
   }
 
-  Future<void> flush() async {
+  Future<void> flush() {
     _debounce?.cancel();
     _debounce = null;
-    if (!_dirty) {
-      return;
-    }
-    _dirty = false;
-    try {
-      await _store.save(List<ReadingProgress>.unmodifiable(_entries));
-    } catch (_) {
-      // 落盘失败不影响阅读体验。
-    }
+    return _saving = _saving.then((_) async {
+      if (!_dirty) return;
+      _dirty = false;
+      try {
+        await _store.save(List<ReadingProgress>.unmodifiable(_entries));
+        _failures = 0;
+      } catch (_) {
+        // Always retry the newest snapshot, including removals.
+        _dirty = true;
+        if (!_disposed && _debounce == null && _failures < 3) {
+          _debounce = Timer(Duration(seconds: 1 << _failures++), flush);
+        }
+      }
+    });
   }
 
-  Future<void> remove(String albumId) async {
-    _entries.removeWhere((e) => e.albumId == albumId);
+  Future<void> remove(String albumId) => removeMany({albumId});
+
+  Future<void> removeMany(Set<String> albumIds) async {
+    if (albumIds.isEmpty) return;
+    _entries.removeWhere((e) => albumIds.contains(e.albumId));
     _dirty = true;
     notifyListeners();
     await flush();
@@ -265,15 +359,7 @@ class ReadingProgressController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _debounce?.cancel();
-    if (_dirty) {
-      _dirty = false;
-      unawaited(
-        _store
-            .save(List<ReadingProgress>.unmodifiable(_entries))
-            .then<void>((_) {}, onError: (Object _) {}),
-      );
-    }
+    unawaited(flush());
     super.dispose();
   }
 }

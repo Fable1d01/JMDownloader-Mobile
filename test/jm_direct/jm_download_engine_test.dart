@@ -64,7 +64,7 @@ void main() {
         Directory('${tempDir.path}${Platform.pathSeparator}downloads');
 
     final imageHits = <String, int>{};
-    var failSecondImageOnce = false;
+    var failuresRemaining = 0;
 
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) {
@@ -122,8 +122,8 @@ void main() {
 
       if (path.startsWith('/media/photos/')) {
         imageHits[path] = (imageHits[path] ?? 0) + 1;
-        if (failSecondImageOnce && path.endsWith('/00002.webp')) {
-          failSecondImageOnce = false;
+        if (failuresRemaining > 0 && path.endsWith('/00002.webp')) {
+          failuresRemaining--;
           request.response
             ..statusCode = 500
             ..write('transient error')
@@ -274,7 +274,7 @@ void main() {
         albumOutDir.deleteSync(recursive: true);
       }
       imageHits.clear();
-      failSecondImageOnce = true;
+      failuresRemaining = 2;
 
       final resumeTask = await engine.createDownload(
         '422866',
@@ -292,8 +292,9 @@ void main() {
       expect(retriedResume.status, 'completed');
       // 第一张图已落盘，retry 时不得重复请求网络！
       expect(imageHits['/media/photos/422866/00001.webp'], 1);
-      expect(imageHits['/media/photos/422866/00002.webp'], 2);
+      expect(imageHits['/media/photos/422866/00002.webp'], 3);
 
+      failuresRemaining = 1;
       final parallel = await Future.wait([
         engine.createDownload('422866', const [], output: 'zip', merge: true),
         engine.createDownload('422866', const [], output: 'pdf', merge: true),
@@ -302,6 +303,7 @@ void main() {
       for (final pending in parallel) {
         expect((await engine.getDownload(pending.taskId)).status, 'completed');
       }
+      expect(failuresRemaining, 0);
       expect(ZipDecoder().decodeBytes(mergedZipFile.readAsBytesSync()).files, hasLength(4));
       final fullPdf = File('${albumOutDir.path}${Platform.pathSeparator}引擎测试本子_JM422866.pdf');
       expect(String.fromCharCodes(fullPdf.readAsBytesSync().take(5)), '%PDF-');

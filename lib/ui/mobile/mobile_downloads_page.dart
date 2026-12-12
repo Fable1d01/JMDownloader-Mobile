@@ -306,7 +306,7 @@ class _ActiveTaskCardState extends State<_ActiveTaskCard> {
               ),
             ),
             IconButton(
-              tooltip: '取消',
+              tooltip: task.status == 'cancel_pending' ? '重新保存取消状态' : '取消',
               onPressed: () => _runAction(
                 context,
                 widget.controller,
@@ -483,7 +483,7 @@ class _HistoryListState extends State<_HistoryList> {
                                       : scheme.onSurfaceVariant,
                                 ),
                               ),
-                              if (progress != null &&
+                              if (progress != null && progress.appliesTo(task) &&
                                   task.outputFormat == 'images') ...[
                                 const SizedBox(height: 2),
                                 Text(
@@ -605,8 +605,21 @@ class _HistoryListState extends State<_HistoryList> {
     }
 
     Future<void> openReader() async {
-      final saved =
-          widget.readingProgressController?.progressForAlbum(task.albumId);
+      final saved = widget.readingProgressController?.progressForAlbum(
+        task.albumId,
+      );
+      final sameBatch = saved?.appliesTo(task) ?? false;
+      var index = sameBatch ? saved!.findChapter(scan.chapters) : -1;
+      final resume = index >= 0;
+      if (index < 0 && sameBatch) {
+        final choice = await chooseLocalChapter(context, scan.chapters);
+        if (!context.mounted || choice == null) return;
+        index = choice;
+      }
+      if (index < 0) index = saved?.lastReadIn(scan.chapters) ?? 0;
+      final page = resume
+          ? saved!.pageIndex
+          : saved?.pageFor(scan.chapters[index].photoId) ?? 0;
       await navigator.push(
         MaterialPageRoute<void>(
           builder: (_) => MobileComicReaderPage(
@@ -618,8 +631,8 @@ class _HistoryListState extends State<_HistoryList> {
             outputEntries: task.outputEntries,
             imageFormat: task.imageFormat,
             fileOpener: widget.fileOpener,
-            initialChapterIndex: saved?.chapterIndex ?? 0,
-            initialPageIndex: saved?.pageIndex ?? 0,
+            initialChapterIndex: index,
+            initialPageIndex: page,
             preferencesController: widget.preferencesController,
             progressController: widget.readingProgressController,
           ),

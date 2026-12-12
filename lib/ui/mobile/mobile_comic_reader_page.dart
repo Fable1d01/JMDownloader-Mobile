@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -9,6 +10,34 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../../infrastructure/jm_direct/local_file_opener.dart';
 import 'mobile_preferences.dart';
 import 'reading_progress_store.dart';
+
+/// Ask before opening an ambiguous legacy folder. Its old numeric index
+/// may now point at another chapter.
+Future<int?> chooseLocalChapter(
+  BuildContext context,
+  List<LocalComicChapter> chapters,
+) => showModalBottomSheet<int>(
+  context: context,
+  builder: (sheet) => SafeArea(
+    child: ListView.builder(
+      shrinkWrap: true,
+      itemCount: chapters.length + 1,
+      itemBuilder: (_, i) {
+        if (i == 0) return const ListTile(title: Text('无法确认原章节，请选择本地章节'));
+        final chapter = chapters[i - 1];
+        return ListTile(
+          title: Text(chapter.title),
+          subtitle: Text(
+            chapter.imageFiles.first.parent.uri.pathSegments
+                .where((part) => part.isNotEmpty)
+                .last,
+          ),
+          onTap: () => Navigator.pop(sheet, i - 1),
+        );
+      },
+    ),
+  ),
+);
 
 /// 本地已下载图片章节的内置漫画阅读器：
 /// 支持条漫/翻页双模式、降采样与相邻页预加载、缩放与滚动手势解耦、
@@ -62,6 +91,8 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
   late int _currentPage = _clampInitialPage();
   bool _showOverlay = true;
   bool _isZoomed = false;
+  bool _userScrolling = false;
+  bool _pendingScroll = false;
   TapDownDetails? _doubleTapDetails;
   double? _sliderDragValue;
 
@@ -156,14 +187,37 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
     }
   }
 
+  // Positions also change when an image decodes or the viewport resizes.
+  // Consume only positions following user motion (including a fling). The
+  // last update can arrive after the idle notification in the same frame.
+  bool _onVerticalScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is UserScrollNotification) {
+      _userScrolling = notification.direction != ScrollDirection.idle;
+    } else if (notification is ScrollUpdateNotification &&
+        (_userScrolling || notification.dragDetails != null) &&
+        (notification.scrollDelta ?? 0) != 0) {
+      _pendingScroll = true;
+    }
+    return false;
+  }
+
+  void _resetVerticalScroll() {
+    _userScrolling = false;
+    _pendingScroll = false;
+  }
+
   void _onItemPositionsChanged() {
-    if (_mode != ReaderMode.vertical || _chapter.imageFiles.isEmpty) {
+    if (!_pendingScroll ||
+        _mode != ReaderMode.vertical ||
+        _chapter.imageFiles.isEmpty) {
       return;
     }
     final positions = _itemPositionsListener.itemPositions.value;
     if (positions.isEmpty) {
       return;
     }
+    _pendingScroll = false;
     ItemPosition? best;
     var bestDistance = double.infinity;
     var allAboveCenter = true;
@@ -218,6 +272,7 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
         outputDir: widget.outputDir,
         outputEntries: widget.outputEntries,
         imageFormat: widget.imageFormat,
+        photoId: _chapter.photoId,
         chapterIndex: _chapterIndex,
         chapterTitle: _chapter.title,
         pageIndex: (_currentPage - 1).clamp(0, images.length - 1),
@@ -275,6 +330,7 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
     if (images.isEmpty) {
       return;
     }
+    _resetVerticalScroll();
     final target = pageOneBased.clamp(1, images.length);
     setState(() => _currentPage = target);
     if (_mode == ReaderMode.vertical) {
@@ -369,21 +425,20 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
     if (index < 0 || index >= widget.chapters.length) {
       return;
     }
+    final chapter = widget.chapters[index];
+    final saved = widget.progressController
+        ?.progressForAlbum(widget.albumId)
+        ?.pageFor(chapter.photoId);
+    final target = (saved ?? 0).clamp(0, chapter.imageFiles.length - 1);
+    _resetVerticalScroll();
     _verticalTransformController.value = Matrix4.identity();
+    _pageController?.dispose();
+    _pageController = PageController(initialPage: target);
     setState(() {
       _chapterIndex = index;
-      _currentPage = 1;
+      _currentPage = target + 1;
       _sliderDragValue = null;
     });
-    if (_mode == ReaderMode.vertical) {
-      if (_itemScrollController.isAttached) {
-        _itemScrollController.jumpTo(index: 0);
-      }
-    } else {
-      if (_pageController != null && _pageController!.hasClients) {
-        _pageController!.jumpToPage(0);
-      }
-    }
     _recordProgress();
     _precacheAround();
   }
@@ -393,6 +448,7 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
       return;
     }
     _verticalTransformController.value = Matrix4.identity();
+    _resetVerticalScroll();
     final pageIdx = (_currentPage - 1).clamp(
       0,
       _chapter.imageFiles.isEmpty ? 0 : _chapter.imageFiles.length - 1,
@@ -749,23 +805,26 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
       minScale: 1.0,
       maxScale: 3.0,
       panEnabled: _isZoomed,
-      child: ScrollablePositionedList.builder(
-        key: ValueKey('vertical-$_chapterIndex'),
-        itemScrollController: _itemScrollController,
-        itemPositionsListener: _itemPositionsListener,
-        initialScrollIndex: initialIndex,
-        physics: _isZoomed
-            ? const NeverScrollableScrollPhysics()
-            : const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.only(
-          top: MediaQuery.paddingOf(context).top + 56,
-          bottom: MediaQuery.paddingOf(context).bottom + 72,
-        ),
-        itemCount: images.length,
-        itemBuilder: (context, index) => _ReaderImagePage(
-          file: images[index],
-          cacheWidth: targetWidth,
-          fit: BoxFit.fitWidth,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onVerticalScroll,
+        child: ScrollablePositionedList.builder(
+          key: ValueKey('vertical-$_chapterIndex'),
+          itemScrollController: _itemScrollController,
+          itemPositionsListener: _itemPositionsListener,
+          initialScrollIndex: initialIndex,
+          physics: _isZoomed
+              ? const NeverScrollableScrollPhysics()
+              : const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.only(
+            top: MediaQuery.paddingOf(context).top + 56,
+            bottom: MediaQuery.paddingOf(context).bottom + 72,
+          ),
+          itemCount: images.length,
+          itemBuilder: (context, index) => _ReaderImagePage(
+            file: images[index],
+            cacheWidth: targetWidth,
+            fit: BoxFit.fitWidth,
+          ),
         ),
       ),
     );
@@ -873,7 +932,14 @@ class _ReaderImagePage extends StatelessWidget {
         file,
         fit: fit,
         cacheWidth: cacheWidth,
-        gaplessPlayback: true,
+        // A zero-height strip can collapse the entire chapter on cold
+        // start, pushing the target page outside the viewport before decode.
+        frameBuilder: fit == BoxFit.fitWidth
+            ? (context, child, frame, _) => frame == null
+                ? SizedBox(height: MediaQuery.sizeOf(context).height)
+                : child
+            : null,
+        gaplessPlayback: fit != BoxFit.fitWidth,
         errorBuilder: (_, _, _) => Container(
           height: 240,
           color: Colors.grey.shade900,
