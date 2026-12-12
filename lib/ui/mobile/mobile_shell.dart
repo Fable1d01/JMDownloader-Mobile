@@ -47,6 +47,8 @@ class MobileShell extends StatefulWidget {
 
 class _MobileShellState extends State<MobileShell> {
   late final LocalLibrary _library = widget.library ?? LocalLibrary();
+  final _downloadTabs = GlobalKey();
+  final _discoverKey = GlobalKey<MobileDiscoverPageState>();
   final _libraryKey = GlobalKey<MobileLibraryPageState>();
   int _selectedIndex = 0;
   bool _allowExit = false;
@@ -87,7 +89,7 @@ class _MobileShellState extends State<MobileShell> {
           },
           onOpenDownloads: () {
             Navigator.of(routeContext).pop();
-            setState(() => _selectedIndex = 2);
+            _showQueue();
           },
         ),
       ),
@@ -114,10 +116,24 @@ class _MobileShellState extends State<MobileShell> {
             ? null
             : SnackBarAction(
                 label: '查看',
-                onPressed: () => setState(() => _selectedIndex = 2),
+                onPressed: _showQueue,
               ),
       ),
     );
+  }
+
+  void _showQueue() {
+    if (!mounted) return;
+    final tabs = _downloadTabs.currentContext;
+    if (tabs != null) DefaultTabController.of(tabs).index = 0;
+    setState(() => _selectedIndex = 2);
+  }
+
+  void _cancelExit() {
+    if (!_allowExit) return;
+    _exitResetTimer?.cancel();
+    setState(() => _allowExit = false);
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
   }
 
   void _handleRootPop(bool didPop) {
@@ -132,6 +148,7 @@ class _MobileShellState extends State<MobileShell> {
       setState(() => _selectedIndex = 0);
       return;
     }
+    if (_discoverKey.currentState?.exitSearch() ?? false) return;
     if (!_allowExit) {
       _exitResetTimer?.cancel();
       setState(() => _allowExit = true);
@@ -171,6 +188,8 @@ class _MobileShellState extends State<MobileShell> {
       index: _selectedIndex,
       children: [
         MobileDiscoverPage(
+          key: _discoverKey,
+          onSearchStarted: _cancelExit,
           controller: widget.searchController,
           preferences: widget.preferencesController,
           readingProgressController: widget.readingProgressController,
@@ -184,6 +203,7 @@ class _MobileShellState extends State<MobileShell> {
           isActive: _selectedIndex == 1,
         ),
         MobileDownloadsPage(
+          tabBarKey: _downloadTabs,
           controller: widget.downloadController,
           readingProgressController: widget.readingProgressController,
           preferencesController: widget.preferencesController,

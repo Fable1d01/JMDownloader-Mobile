@@ -18,7 +18,7 @@ import 'widgets/jm_network_image.dart';
 import 'widgets/mobile_status_view.dart';
 
 /// 移动端 Material 3 本子详情页：
-/// SliverAppBar 折叠头 + Hero 封面 + 元信息/作者/标签 + 章节下载状态 + 单章弹窗 & 长按多选 + 滚动收起 FAB。
+/// SliverAppBar 折叠头 + Hero 封面 + 元信息/作者/标签 + 章节下载状态 + 直接阅读、长按多选与底部操作栏。
 class MobileAlbumDetailPage extends StatefulWidget {
   const MobileAlbumDetailPage({
     super.key,
@@ -62,7 +62,8 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
   bool _selectionMode = false;
   bool _tagsExpanded = false;
   bool _descExpanded = false;
-  bool _fabExtended = true;
+  final _chapterHeader = GlobalKey();
+  bool _openingReader = false;
 
   LocalAlbumIndex _local = LocalAlbumIndex();
   List<DownloadTask> _completed = const [];
@@ -94,7 +95,9 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
     final version = ++_scanVersion;
     if (albumId.isEmpty) return;
     final local = await LocalAlbumIndex.load(
-      albumId, root, completed,
+      albumId,
+      root,
+      completed,
       indexedFolders: widget.library?.pathsFor(albumId) ?? const [],
     );
     if (mounted && version == _scanVersion) setState(() => _local = local);
@@ -113,7 +116,6 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
     widget.downloadController.addListener(_refreshLocal);
     widget.settingsController?.addListener(_refreshLocal);
     _refreshLocal();
-    _scrollController.addListener(_onScroll);
   }
 
   @override
@@ -135,7 +137,6 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
   @override
   void dispose() {
     _lifecycle.dispose();
-    _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     widget.downloadController.removeListener(_refreshLocal);
     widget.settingsController?.removeListener(_refreshLocal);
@@ -144,16 +145,6 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
       widget.controller.dispose();
     }
     super.dispose();
-  }
-
-  void _onScroll() {
-    if (!_scrollController.hasClients) {
-      return;
-    }
-    final nextExtended = _scrollController.offset <= 160;
-    if (nextExtended != _fabExtended && mounted) {
-      setState(() => _fabExtended = nextExtended);
-    }
   }
 
   void _onControllerChanged() {
@@ -230,7 +221,12 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
     AlbumDetail album, {
     List<String>? overridePhotoIds,
   }) async {
-    final photoIds = overridePhotoIds ??
+    // Empty photoIds is the engine's full-album request, never an empty selection.
+    if (overridePhotoIds?.isEmpty ?? (_selectionMode && _selected.isEmpty)) {
+      return;
+    }
+    final photoIds =
+        overridePhotoIds ??
         (_selectionMode && _selected.isNotEmpty
             ? _selected.toList()
             : const <String>[]);
@@ -267,7 +263,9 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
       return;
     }
 
-    if (_selectionMode && overridePhotoIds == null) {
+    if (_selectionMode &&
+        overridePhotoIds == null &&
+        widget.downloadController.lastError.isEmpty) {
       _exitSelectionMode();
     }
 
@@ -279,10 +277,7 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
           hasError ? '创建下载任务失败：$error' : '已加入下载：JM${album.albumId}',
         ),
         action: !hasError && widget.onOpenDownloads != null
-            ? SnackBarAction(
-                label: '查看',
-                onPressed: widget.onOpenDownloads!,
-              )
+            ? SnackBarAction(label: '查看', onPressed: widget.onOpenDownloads!)
             : null,
       ),
     );
@@ -309,9 +304,7 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
-              subtitle: Text(
-                state.statusLabel ?? '第 ${episodeIndex + 1} 话',
-              ),
+              subtitle: Text(state.statusLabel ?? '第 ${episodeIndex + 1} 话'),
             ),
             const Divider(height: 1),
             if (completed != null)
@@ -361,6 +354,20 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
     AlbumEpisode episode,
     LocalReadingSource task,
   ) async {
+    if (_openingReader) return;
+    _openingReader = true;
+    try {
+      await _openReader(album, episode, task);
+    } finally {
+      _openingReader = false;
+    }
+  }
+
+  Future<void> _openReader(
+    AlbumDetail album,
+    AlbumEpisode episode,
+    LocalReadingSource task,
+  ) async {
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
     final scan = await LocalAlbumFiles.scan(
@@ -392,9 +399,12 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
       messenger.showSnackBar(const SnackBar(content: Text('本章文件缺失，请重新下载本章')));
       return;
     }
-    final page = widget.readingProgressController
-        ?.progressForAlbum(album.albumId)
-        ?.pageFor(scan.chapters[chapterIndex].photoId);
+    final progress = widget.readingProgressController?.progressForAlbum(
+      album.albumId,
+    );
+    final page = progress?.findChapter(scan.chapters) == chapterIndex
+        ? progress!.pageIndex
+        : progress?.pageFor(scan.chapters[chapterIndex].photoId);
     await navigator.push(
       MaterialPageRoute<void>(
         builder: (_) => MobileComicReaderPage(
@@ -419,7 +429,6 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
   Widget build(BuildContext context) {
     final controller = widget.controller;
     final album = controller.album;
-    final hasSelection = _selectionMode && _selected.isNotEmpty;
 
     return PopScope(
       canPop: !_selectionMode,
@@ -430,16 +439,158 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
       },
       child: Scaffold(
         body: _buildScrollBody(context, controller, album),
-        floatingActionButton: album == null
+        bottomNavigationBar: album == null
             ? null
-            : FloatingActionButton.extended(
-                isExtended: hasSelection || _fabExtended,
-                onPressed: () => _openDownloadSheet(album),
-                icon: const Icon(Icons.download),
-                label: Text(
-                  hasSelection ? '下载选中 (${_selected.length})' : '下载全部',
-                ),
+            : ListenableBuilder(
+                listenable: Listenable.merge([
+                  widget.downloadController,
+                  widget.readingProgressController,
+                ]),
+                builder: (context, _) => _actionBar(album),
               ),
+      ),
+    );
+  }
+
+  void _showChapters({bool select = false}) {
+    if (select) setState(() => _selectionMode = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final header = _chapterHeader.currentContext;
+      if (header != null) {
+        Scrollable.ensureVisible(
+          header,
+          alignment: .18,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _openFolder(String path) async {
+    if (await widget.fileOpener.openDirectory(path) || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('无法直接打开目录：$path'),
+        action: SnackBarAction(
+          label: '复制路径',
+          onPressed: () => Clipboard.setData(ClipboardData(text: path)),
+        ),
+      ),
+    );
+  }
+
+  Widget _actionBar(AlbumDetail album) {
+    final active = widget.downloadController.activeTasks
+        .where((t) => t.albumId == album.albumId)
+        .toList();
+    final progress = widget.readingProgressController?.progressForAlbum(
+      album.albumId,
+    );
+    final available = album.episodes.where(
+      (e) => _local.readable.containsKey(e.photoId),
+    );
+    final resume = available.where((e) {
+      if (progress == null) return false;
+      if (progress.chapterId.isNotEmpty) return e.photoId == progress.chapterId;
+      return progress.chapterTitle.isNotEmpty &&
+          progress.chapterTitle == e.title &&
+          progress.outputDir == _local.readable[e.photoId]?.outputDir &&
+          album.episodes.where((other) => other.title == e.title).length == 1;
+    }).firstOrNull;
+    final chapter = resume ?? available.firstOrNull;
+    final remaining = [
+      for (final e in album.episodes)
+        if (!_local.readable.containsKey(e.photoId) &&
+            !_local.exported.containsKey(e.photoId) &&
+            !active.any((t) => t.coversChapter(e.photoId)))
+          e.photoId,
+    ];
+
+    String secondary = '选择章节';
+    VoidCallback? secondaryAction = album.episodes.isEmpty
+        ? null
+        : () => _showChapters(select: true);
+    String primary = '下载全部';
+    VoidCallback? primaryAction = () => _openDownloadSheet(album);
+    IconData icon = Icons.download_rounded;
+    if (_selectionMode) {
+      secondary = '取消';
+      secondaryAction = _exitSelectionMode;
+      primary = '下载选中 (${_selected.length})';
+      if (_selected.isEmpty) primaryAction = null;
+    } else if (active.isNotEmpty) {
+      secondary = '查看任务';
+      secondaryAction = widget.onOpenDownloads;
+      primary = active.length == 1
+          ? _EpisodeDownloadState(
+              activeTask: active.first,
+              missing: false,
+            ).statusLabel!
+          : '下载中 (${active.length})';
+      primaryAction = null;
+      icon = Icons.downloading;
+    } else if (chapter != null) {
+      final source = _local.readable[chapter.photoId]!;
+      if (remaining.isNotEmpty) {
+        secondary = '下载剩余 (${remaining.length})';
+        secondaryAction = () =>
+            _openDownloadSheet(album, overridePhotoIds: remaining);
+      } else if (resume != null) {
+        secondary = '章节目录';
+        secondaryAction = () => _showChapters();
+      } else {
+        secondary = '文件管理';
+        secondaryAction = () => _openFolder(source.outputDir);
+      }
+      primary = resume == null ? '开始阅读' : '继续阅读';
+      primaryAction = () => _readChapter(album, chapter, source);
+      icon = Icons.menu_book_rounded;
+    } else if (_local.exported.isNotEmpty) {
+      if (remaining.isNotEmpty) {
+        primary = '下载剩余 (${remaining.length})';
+        primaryAction = () =>
+            _openDownloadSheet(album, overridePhotoIds: remaining);
+      } else {
+        primary = '文件管理';
+        primaryAction = () => _openFolder(_local.exportFolders.values.first);
+        icon = Icons.folder_open_outlined;
+      }
+    }
+    return Material(
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      child: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: secondaryAction,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                child: Text(secondary, textAlign: TextAlign.center),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 1,
+              child: FilledButton.icon(
+                onPressed: primaryAction,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                icon: Icon(icon, size: 20),
+                label: Text(primary, textAlign: TextAlign.center),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -491,9 +642,9 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
                         ? 'JM${album.albumId}'
                         : album.url;
                     Clipboard.setData(ClipboardData(text: text));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('已复制 $text')),
-                    );
+                    ScaffoldMessenger.of(
+                      context,
+                    ).showSnackBar(SnackBar(content: Text('已复制 $text')));
                   },
                   itemBuilder: (_) => const [
                     PopupMenuItem(value: 'id', child: Text('复制 JM 号')),
@@ -591,9 +742,9 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
                             onPressed: widget.onSearch == null
                                 ? null
                                 : () => widget.onSearch!(
-                                      author,
-                                      SearchType.author,
-                                    ),
+                                    author,
+                                    SearchType.author,
+                                  ),
                           ),
                       ],
                     ),
@@ -629,6 +780,7 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
                     children: [
                       Text(
                         '章节 (${album.episodes.length})',
+                        key: _chapterHeader,
                         style: textTheme.titleMedium,
                       ),
                       const Spacer(),
@@ -664,82 +816,85 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
               listenable: widget.downloadController,
               builder: (context, _) {
                 final active = widget.downloadController.activeTasks
-                    .where((t) => t.albumId == album.albumId).toList();
+                    .where((t) => t.albumId == album.albumId)
+                    .toList();
                 return SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final episode = album.episodes[index];
-                      final selected = _selected.contains(episode.photoId);
-                      final order = (episode.sortOrder > 0
-                              ? episode.sortOrder
-                              : index + 1)
-                          .toString()
-                          .padLeft(2, '0');
-                      final epState =
-                          _episodeState(active, episode.photoId);
-                      final subtitleText = epState.statusLabel;
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    final episode = album.episodes[index];
+                    final selected = _selected.contains(episode.photoId);
+                    final order =
+                        (episode.sortOrder > 0 ? episode.sortOrder : index + 1)
+                            .toString()
+                            .padLeft(2, '0');
+                    final epState = _episodeState(active, episode.photoId);
+                    final subtitleText = epState.statusLabel;
 
-                      return ListTile(
-                        selected: selected,
-                        leading: _selectionMode
-                            ? Checkbox(
-                                value: selected,
-                                onChanged: (_) => _togglePhoto(episode.photoId),
-                              )
-                            : CircleAvatar(
-                                radius: 16,
-                                child: Text(
-                                  order,
-                                  style: textTheme.labelSmall,
-                                ),
+                    return ListTile(
+                      selected: selected,
+                      leading: _selectionMode
+                          ? Checkbox(
+                              value: selected,
+                              onChanged: (_) => _togglePhoto(episode.photoId),
+                            )
+                          : CircleAvatar(
+                              radius: 16,
+                              child: Text(order, style: textTheme.labelSmall),
+                            ),
+                      title: Text(
+                        episode.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: subtitleText == null
+                          ? null
+                          : Text(
+                              subtitleText,
+                              style: textTheme.bodySmall?.copyWith(
+                                color: scheme.primary,
                               ),
-                        title: Text(
-                          episode.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: subtitleText == null
-                            ? null
-                            : Text(
-                                subtitleText,
-                                style: textTheme.bodySmall?.copyWith(
-                                  color: scheme.primary,
-                                ),
+                            ),
+                      trailing: _selectionMode
+                          ? null
+                          : epState.activeTask != null
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : epState.local != null || epState.exported != null
+                          ? IconButton(
+                              tooltip: '章节操作',
+                              icon: Icon(
+                                epState.local != null
+                                    ? Icons.more_horiz
+                                    : Icons.check_circle_outline,
+                                color: scheme.primary,
                               ),
-                        trailing: _selectionMode
-                            ? null
-                            : epState.activeTask != null
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : epState.local != null || epState.exported != null
-                                    ? Icon(
-                                        Icons.check_circle_outline,
-                                        color: scheme.primary,
-                                        size: 20,
-                                      )
-                                    : null,
-                        onTap: _selectionMode
-                            ? () => _togglePhoto(episode.photoId)
-                            : () => _openEpisodeActions(
-                                  album,
-                                  episode,
-                                  index,
-                                  epState,
-                                ),
-                        onLongPress: () => _enterSelectionWith(episode.photoId),
-                      );
-                    },
-                    childCount: album.episodes.length,
-                  ),
+                              onPressed: () => _openEpisodeActions(
+                                album,
+                                episode,
+                                index,
+                                epState,
+                              ),
+                            )
+                          : null,
+                      onTap: _selectionMode
+                          ? () => _togglePhoto(episode.photoId)
+                          : epState.local != null
+                          ? () => _readChapter(album, episode, epState.local!)
+                          : () => _openEpisodeActions(
+                              album,
+                              episode,
+                              index,
+                              epState,
+                            ),
+                      onLongPress: () => _enterSelectionWith(episode.photoId),
+                    );
+                  }, childCount: album.episodes.length),
                 );
               },
             ),
-          const SliverPadding(padding: EdgeInsets.only(bottom: 88)),
+          const SliverPadding(padding: EdgeInsets.only(bottom: 12)),
         ],
       ],
     );
@@ -765,9 +920,7 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
         if (album.tags.length > _collapsedTagLimit)
           TextButton(
             onPressed: () => setState(() => _tagsExpanded = !_tagsExpanded),
-            child: Text(
-              _tagsExpanded ? '收起' : '展开全部 (${album.tags.length})',
-            ),
+            child: Text(_tagsExpanded ? '收起' : '展开全部 (${album.tags.length})'),
           ),
       ],
     );
@@ -802,18 +955,16 @@ class _EpisodeDownloadState {
       return '排队中';
     }
     if (local != null) return '已下载 · 图片';
-    if (exported != null) return '已导出 · ${DownloadStatusView.formatLabelOf(exported!)}';
+    if (exported != null) {
+      return '已导出 · ${DownloadStatusView.formatLabelOf(exported!)}';
+    }
     if (missing) return '文件缺失，请重新下载';
     return null;
   }
 }
 
 class _MobileCover extends StatelessWidget {
-  const _MobileCover({
-    required this.url,
-    required this.title,
-    this.heroTag,
-  });
+  const _MobileCover({required this.url, required this.title, this.heroTag});
 
   final String url;
   final String title;
@@ -884,10 +1035,7 @@ class _DownloadOptionsSheetState extends State<_DownloadOptionsSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              title,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
+            Text(title, style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 16),
             Text('输出格式', style: Theme.of(context).textTheme.labelLarge),
             const SizedBox(height: 8),
@@ -914,8 +1062,7 @@ class _DownloadOptionsSheetState extends State<_DownloadOptionsSheet> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('设为默认格式'),
                 value: _saveAsDefault,
-                onChanged: (v) =>
-                    setState(() => _saveAsDefault = v ?? false),
+                onChanged: (v) => setState(() => _saveAsDefault = v ?? false),
               ),
             const SizedBox(height: 16),
             FilledButton.icon(

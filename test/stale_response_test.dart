@@ -74,6 +74,30 @@ AlbumDetail _album(String id, String title) => AlbumDetail(
     );
 
 void main() {
+  test('clearing a search invalidates late pages without erasing history', () async {
+    final api = _ControlledSearchApi();
+    final controller = SearchResultsController(api: api);
+    final first = controller.search('old');
+    controller.resetResults();
+    api.completers['old']!.completeError(Exception('late error'));
+    await first;
+    expect(controller.status, SearchStatus.idle);
+    final next = controller.search('new');
+    api.completers['new']!.complete(const SearchResultPage(
+      query: 'new', page: 1, total: 2, pageCount: 2, results: []));
+    await next;
+    final more = controller.loadMore();
+    controller.resetResults();
+    api.completers['new']!.complete(const SearchResultPage(
+      query: 'new', page: 2, total: 2, pageCount: 2, results: []));
+    await more;
+    expect(controller.status, SearchStatus.idle);
+    expect(controller.page, isNull);
+    expect(controller.lastQuery, isEmpty);
+    expect(controller.loadingMore, isFalse);
+    expect(controller.history, hasLength(2));
+  });
+
   test('SearchResultsController discards stale responses', () async {
     final api = _ControlledSearchApi();
     final controller = SearchResultsController(api: api);

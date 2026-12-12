@@ -47,6 +47,13 @@ class DownloadController extends ChangeNotifier {
   List<DownloadTask> get historyTasks =>
       _tasks.where((t) => t.isTerminal).toList(growable: false);
 
+  List<DownloadTask> get completedTasks =>
+      _tasks.where((t) => t.status == 'completed').toList(growable: false);
+
+  List<DownloadTask> get stoppedTasks => _tasks
+      .where((t) => t.status == 'failed' || t.status == 'cancelled')
+      .toList(growable: false);
+
   /// 当前是否正在轮询（供测试验证单定时器行为）。
   @visibleForTesting
   bool get isPolling => _poller != null;
@@ -119,21 +126,23 @@ class DownloadController extends ChangeNotifier {
     }
   }
 
-  Future<void> retry(String taskId) async {
+  Future<bool> retry(String taskId) async {
     lastError = '';
     try {
       final task = await _api.retryDownload(taskId);
       if (_disposed) {
-        return;
+        return false;
       }
       _replace(task);
       _syncPolling();
+      return true;
     } catch (error) {
       if (_disposed) {
-        return;
+        return false;
       }
       lastError = describeError(error);
       notifyListeners();
+      return false;
     }
   }
 

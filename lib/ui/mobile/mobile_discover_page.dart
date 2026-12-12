@@ -23,6 +23,7 @@ class MobileDiscoverPage extends StatefulWidget {
     this.fileOpener = const LocalFileOpener(),
     required this.onOpenAlbum,
     this.onQuickDownload,
+    this.onSearchStarted,
   });
 
   final SearchResultsController controller;
@@ -31,12 +32,13 @@ class MobileDiscoverPage extends StatefulWidget {
   final LocalFileOpener fileOpener;
   final void Function(String albumId, {String? heroTag}) onOpenAlbum;
   final ValueChanged<String>? onQuickDownload;
+  final VoidCallback? onSearchStarted;
 
   @override
-  State<MobileDiscoverPage> createState() => _MobileDiscoverPageState();
+  State<MobileDiscoverPage> createState() => MobileDiscoverPageState();
 }
 
-class _MobileDiscoverPageState extends State<MobileDiscoverPage>
+class MobileDiscoverPageState extends State<MobileDiscoverPage>
     with WidgetsBindingObserver {
   final TextEditingController _queryController = TextEditingController();
   SearchType _type = SearchType.site;
@@ -119,6 +121,7 @@ class _MobileDiscoverPageState extends State<MobileDiscoverPage>
     if (nextQuery == _syncedQuery && nextType == _syncedType) {
       return;
     }
+    if (nextQuery.isNotEmpty) widget.onSearchStarted?.call();
     _syncedQuery = nextQuery;
     _syncedType = nextType;
     if (nextQuery.isNotEmpty && _queryController.text.trim() != nextQuery) {
@@ -141,13 +144,25 @@ class _MobileDiscoverPageState extends State<MobileDiscoverPage>
     }
   }
 
+  bool exitSearch() {
+    if (widget.controller.status == SearchStatus.idle &&
+        _queryController.text.isEmpty) {
+      return false;
+    }
+    FocusScope.of(context).unfocus();
+    _queryController.clear();
+    widget.controller.resetResults();
+    return true;
+  }
+
   void _submit([String? overrideText]) {
+    FocusScope.of(context).unfocus();
     final text = (overrideText ?? _queryController.text).trim();
     if (overrideText != null) {
       _queryController.text = text;
     }
     if (text.isEmpty) {
-      widget.controller.search(text, type: _type);
+      exitSearch();
       return;
     }
     if (_idQuery.hasMatch(text)) {
@@ -160,6 +175,7 @@ class _MobileDiscoverPageState extends State<MobileDiscoverPage>
   }
 
   void _applyHistoryEntry(SearchHistoryEntry entry) {
+    FocusScope.of(context).unfocus();
     if (entry.isAlbumId) {
       _queryController.text = 'JM${entry.query}';
       widget.controller.recordAlbumLookup(entry.query);
@@ -359,22 +375,29 @@ class _MobileDiscoverPageState extends State<MobileDiscoverPage>
               textInputAction: TextInputAction.search,
               onSubmitted: (_) => _submit(),
               trailing: [
-                if (_queryController.text.isNotEmpty)
-                  IconButton(
-                    tooltip: '清空',
-                    onPressed: () {
-                      _queryController.clear();
-                      setState(() {});
-                    },
-                    icon: const Icon(Icons.close),
-                  ),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _queryController,
+                  builder: (context, value, _) => value.text.isEmpty
+                      ? const SizedBox.shrink()
+                      : IconButton(
+                          tooltip: '清空',
+                          onPressed: exitSearch,
+                          icon: const Icon(Icons.close),
+                        ),
+                ),
                 IconButton(
                   tooltip: '搜索',
                   onPressed: () => _submit(),
                   icon: const Icon(Icons.arrow_forward),
                 ),
               ],
-              onChanged: (_) => setState(() {}),
+              onChanged: (value) {
+                if (value.isEmpty) {
+                  widget.controller.resetResults();
+                } else {
+                  widget.onSearchStarted?.call();
+                }
+              },
             ),
           ),
           SizedBox(

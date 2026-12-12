@@ -88,7 +88,7 @@ void main() {
       hasLength(count),
       reason: settings.settings?.downloadDir,
     );
-    expect(find.byTooltip('删除本地作品'), findsNWidgets(count));
+    expect(find.byTooltip('作品操作'), findsNWidgets(count));
   }
 
   testWidgets(
@@ -113,7 +113,7 @@ void main() {
       expect(find.text('没有匹配的作品'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'jm0012');
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Test'));
+      await tester.tap(find.byTooltip('章节目录'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('章节文件清单'));
       await tester.pumpAndSettle();
@@ -175,7 +175,9 @@ void main() {
   }
 
   Future<void> openDelete(WidgetTester tester) async {
-    await tester.tap(find.byTooltip('删除本地作品'));
+    await tester.tap(find.byTooltip('作品操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除本地作品'));
     await tester.pumpAndSettle();
   }
 
@@ -269,6 +271,35 @@ void main() {
     await tester.tap(find.text(text));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('grid, filters and sorting preserve direct resume', (tester) async {
+    addBook('Another_JM0023');
+    savePosition();
+    await show(tester, count: 2);
+    await tester.tap(find.byTooltip('网格视图'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SliverGrid), findsOneWidget);
+    await tester.tap(find.byTooltip('书库排序'));
+    await tester.pumpAndSettle();
+    await tap(tester, '作品名称');
+    expect(tester.getTopLeft(find.text('Another')).dx, lessThan(tester.getTopLeft(find.text('Test')).dx));
+    await tester.tap(find.byTooltip('书库排序'));
+    await tester.pumpAndSettle();
+    await tap(tester, '最近阅读');
+    expect(tester.getTopLeft(find.text('Test')).dx, lessThan(tester.getTopLeft(find.text('Another')).dx));
+    await tester.tap(find.byTooltip('书库排序'));
+    await tester.pumpAndSettle();
+    await tap(tester, '占用空间');
+    expect(find.textContaining('KB'), findsNWidgets(2));
+    await tester.tap(find.byTooltip('阅读筛选'));
+    await tester.pumpAndSettle();
+    await tap(tester, '已读');
+    expect(find.text('Another'), findsNothing);
+    await tap(tester, 'Test');
+    expect(tester.widget<MobileComicReaderPage>(find.byType(MobileComicReaderPage)).initialPageIndex, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
 
   testWidgets(
     'select all is limited to visible results, cancel preserves selection',

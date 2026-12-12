@@ -27,12 +27,7 @@ enum ReaderBackground {
   darkGray('dark_gray', '深灰', Color(0xFF1A1C1E), Colors.white),
   paper('paper', '暖白', Color(0xFFF6F2EA), Color(0xFF1F1B16));
 
-  const ReaderBackground(
-    this.wire,
-    this.label,
-    this.color,
-    this.foreground,
-  );
+  const ReaderBackground(this.wire, this.label, this.color, this.foreground);
 
   final String wire;
   final String label;
@@ -49,9 +44,21 @@ enum ReaderBackground {
   }
 }
 
+enum LibrarySort {
+  updated('最近下载'),
+  read('最近阅读'),
+  title('作品名称'),
+  size('占用空间');
+
+  const LibrarySort(this.label);
+  final String label;
+}
+
 /// 移动端界面与阅读偏好的不可变快照。
 class MobilePreferencesData {
   const MobilePreferencesData({
+    this.libraryGrid = false,
+    this.librarySort = LibrarySort.updated,
     this.themeMode = ThemeMode.system,
     this.useDynamicColor = true,
     this.readerMode = ReaderMode.vertical,
@@ -61,6 +68,8 @@ class MobilePreferencesData {
     this.clipboardDetectEnabled = true,
   });
 
+  final bool libraryGrid;
+  final LibrarySort librarySort;
   final ThemeMode themeMode;
   final bool useDynamicColor;
   final ReaderMode readerMode;
@@ -71,6 +80,8 @@ class MobilePreferencesData {
 
   Map<String, Object?> toJson() => <String, Object?>{
     'version': 1,
+    'library_grid': libraryGrid,
+    'library_sort': librarySort.name,
     'theme_mode': themeMode.name,
     'use_dynamic_color': useDynamicColor,
     'reader_mode': readerMode.wire,
@@ -88,15 +99,21 @@ class MobilePreferencesData {
       _ => ThemeMode.system,
     };
     return MobilePreferencesData(
+      libraryGrid: json['library_grid'] == true,
+      librarySort:
+          LibrarySort.values
+              .where((sort) => sort.name == json['library_sort'])
+              .firstOrNull ??
+          LibrarySort.updated,
       themeMode: themeMode,
       useDynamicColor: json['use_dynamic_color'] as bool? ?? true,
       readerMode: ReaderMode.fromWire(json['reader_mode'] as String?),
       readerTapToTurn: json['reader_tap_to_turn'] as bool? ?? true,
       readerKeepScreenOn: json['reader_keep_screen_on'] as bool? ?? false,
-      readerBackground:
-          ReaderBackground.fromWire(json['reader_background'] as String?),
-      clipboardDetectEnabled:
-          json['clipboard_detect_enabled'] as bool? ?? true,
+      readerBackground: ReaderBackground.fromWire(
+        json['reader_background'] as String?,
+      ),
+      clipboardDetectEnabled: json['clipboard_detect_enabled'] as bool? ?? true,
     );
   }
 }
@@ -177,6 +194,8 @@ class MobilePreferencesController extends ChangeNotifier {
 
   final MobilePreferencesStore _store;
 
+  bool libraryGrid = false;
+  LibrarySort librarySort = LibrarySort.updated;
   ThemeMode themeMode = ThemeMode.system;
   bool useDynamicColor = true;
   ReaderMode readerMode = ReaderMode.vertical;
@@ -192,6 +211,8 @@ class MobilePreferencesController extends ChangeNotifier {
   Future<void> flush() => _pendingPersist;
 
   MobilePreferencesData snapshot() => MobilePreferencesData(
+    libraryGrid: libraryGrid,
+    librarySort: librarySort,
     themeMode: themeMode,
     useDynamicColor: useDynamicColor,
     readerMode: readerMode,
@@ -204,6 +225,8 @@ class MobilePreferencesController extends ChangeNotifier {
   Future<void> load() async {
     try {
       final data = await _store.load();
+      libraryGrid = data.libraryGrid;
+      librarySort = data.librarySort;
       themeMode = data.themeMode;
       useDynamicColor = data.useDynamicColor;
       readerMode = data.readerMode;
@@ -224,6 +247,13 @@ class MobilePreferencesController extends ChangeNotifier {
     _pendingPersist = _pendingPersist
         .then((_) => _store.save(snap))
         .then<void>((_) {}, onError: (Object _) {});
+  }
+
+  void setLibraryView({required bool grid, required LibrarySort sort}) {
+    libraryGrid = grid;
+    librarySort = sort;
+    notifyListeners();
+    _persist();
   }
 
   void setThemeMode(ThemeMode mode) {

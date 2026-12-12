@@ -17,6 +17,7 @@ typedef LocalReadingSource = ({
 class LocalAlbumIndex {
   final readable = <String, LocalReadingSource>{};
   final exported = <String, String>{};
+  final exportFolders = <String, String>{};
   final missing = <String>{};
 
   static Future<LocalAlbumIndex> load(
@@ -98,6 +99,7 @@ class LocalAlbumIndex {
                 : [chapterIdFromEntry(name)];
             for (final id in ids.where((id) => id.isNotEmpty)) {
               if (packages.contains(name)) {
+                result.exportFolders.putIfAbsent(id, () => task.outputDir);
                 result.exported.putIfAbsent(id, () => task.outputFormat);
               } else {
                 result.missing.add(id);

@@ -12,6 +12,7 @@ import 'package:jmdownloader_app/ui/mobile/mobile_album_detail_page.dart';
 import 'package:jmdownloader_app/ui/mobile/mobile_discover_page.dart';
 import 'package:jmdownloader_app/ui/mobile/mobile_preferences.dart';
 import 'package:jmdownloader_app/ui/mobile/mobile_theme.dart';
+import 'package:jmdownloader_app/ui/mobile/reading_progress_store.dart';
 import 'package:jmdownloader_app/ui/mobile/widgets/mobile_album_grid.dart';
 
 import '../support/fake_download_api.dart';
@@ -40,6 +41,37 @@ class _FakeAlbumApi implements AlbumApi {
 }
 
 void main() {
+  testWidgets('history lookups expose clear without typing or clearing history',
+      (tester) async {
+    final controller = SearchResultsController(api: FakeSearchApi());
+    controller.recordAlbumLookup('123456');
+    await tester.pumpWidget(MaterialApp(
+      home: MobileDiscoverPage(
+        controller: controller,
+        onOpenAlbum: (_, {heroTag}) {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('JM123456'));
+    await tester.pumpAndSettle();
+    final clear = find.descendant(
+      of: find.byType(SearchBar),
+      matching: find.byTooltip('清空'),
+    );
+    expect(clear, findsOneWidget);
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+    expect(clear, findsNothing);
+    expect(tester.widget<SearchBar>(find.byType(SearchBar)).controller!.text, isEmpty);
+    expect(controller.history.single.query, '123456');
+    await tester.enterText(find.byType(SearchBar), 'sample');
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.tap(find.byTooltip('搜索'));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(controller.status, SearchStatus.loaded);
+  });
+
   for (final both in [false, true]) {
     testWidgets('full book uses local chapter IDs, second present = $both', (
       tester,
@@ -56,6 +88,8 @@ void main() {
           '${chapter.path}/00001.png',
         ).writeAsBytesSync(img.encodePng(img.Image(width: 16, height: 32)));
       }
+      final progress = ReadingProgressController();
+      addTearDown(progress.dispose);
       final details = AlbumDetailController(api: _FakeAlbumApi());
       final api = FakeDownloadApi()
         ..history = [
@@ -79,24 +113,41 @@ void main() {
           home: MobileAlbumDetailPage(
             controller: details,
             downloadController: downloads,
+            readingProgressController: progress,
           ),
         ),
       );
       await tester.pumpAndSettle();
       expect(find.text('已下载 · 图片'), findsNWidgets(entries.length));
+      expect(find.text('开始阅读'), findsOneWidget);
+      if (!both) {
+        await tester.tap(find.text('下载剩余 (1)'));
+        await tester.pumpAndSettle();
+        expect(find.text('下载选中 1 章'), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
       await tester.tap(find.text('第二话'));
       await tester.pumpAndSettle();
       if (!both) {
         expect(find.text('阅读本章'), findsNothing);
         return;
       }
-      await tester.tap(find.text('阅读本章'));
-      await tester.pumpAndSettle();
+      expect(find.text('阅读本章'), findsNothing);
       final reader = tester.widget<MobileComicReaderPage>(
         find.byType(MobileComicReaderPage),
       );
       expect(reader.initialChapterIndex, 1);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('继续阅读'), findsOneWidget);
+      await tester.tap(find.text('继续阅读'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<MobileComicReaderPage>(
+        find.byType(MobileComicReaderPage),
+      ).initialChapterIndex, 1);
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
     });
   }
 
@@ -156,6 +207,11 @@ void main() {
     await tester.tap(find.text('作品 2-6'));
     await tester.pump();
     expect(openedId, '2_6');
+    await tester.tap(find.byTooltip('清空'));
+    await tester.pumpAndSettle();
+    expect(controller.status, SearchStatus.idle);
+    expect(find.text('作品 2-6'), findsNothing);
+    expect(controller.history.single.query, '全彩');
   });
 
   testWidgets(
@@ -251,6 +307,9 @@ void main() {
       'MobileAlbumDetailPage supports tag search, chapter status/tap sheet, long-press multiselect, and download sheet',
       (tester) async {
     final detailController = AlbumDetailController(api: _FakeAlbumApi());
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final book = Directory.systemTemp.createTempSync('jm-legacy-book-');
     addTearDown(() => book.deleteSync(recursive: true));
     final folder = Directory('${book.path}/02_第二话')..createSync();
@@ -307,7 +366,17 @@ void main() {
     expect(find.text('已选 1 项'), findsOneWidget);
     expect(find.text('下载选中 (1)'), findsOneWidget);
 
-    // 点击 FAB 弹出下载选项 BottomSheet，切换 PDF + 合并后提交下载。
+    await tester.tap(find.text('第一话'));
+    await tester.pumpAndSettle();
+    expect(find.text('下载全部'), findsNothing);
+    expect(find.text('下载选中 (0)'), findsOneWidget);
+    await tester.tap(find.text('下载选中 (0)'));
+    await tester.pumpAndSettle();
+    expect(find.text('下载全本'), findsNothing);
+    expect(downloadApi.created, isEmpty);
+    await tester.tap(find.text('第一话'));
+    await tester.pumpAndSettle();
+    // 点击底栏弹出下载选项 BottomSheet，切换 PDF + 合并后提交下载。
     await tester.tap(find.text('下载选中 (1)'));
     await tester.pumpAndSettle();
 

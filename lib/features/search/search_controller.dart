@@ -179,6 +179,19 @@ class SearchResultsController extends ChangeNotifier {
     await _persistHistory();
   }
 
+  /// Invalidate both the first page and any in-flight pagination.
+  void resetResults() {
+    ++_requestSeq;
+    status = SearchStatus.idle;
+    page = null;
+    _lastQuery = '';
+    errorMessage = '';
+    errorRetryable = true;
+    loadingMore = false;
+    loadMoreError = '';
+    notifyListeners();
+  }
+
   Future<void> search(
     String query, {
     int page = 1,

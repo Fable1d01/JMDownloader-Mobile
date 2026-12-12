@@ -34,6 +34,32 @@ class _RecordingFileOpener extends LocalFileOpener {
 }
 
 void main() {
+  testWidgets('stopped tasks are separated and bulk retry excludes cancellations', (tester) async {
+    DownloadTask task(String id, String status) => DownloadTask(
+      taskId: id, albumId: id, photoIds: const [], status: status,
+      downloaded: 0, total: 1, error: '', title: '任务$id',
+    );
+    final api = FakeDownloadApi()..history = [
+      task('task-1', 'failed'), task('2', 'failed'), task('3', 'cancelled'), task('4', 'completed'),
+    ];
+    final controller = DownloadController(api: api);
+
+    await controller.loadHistory();
+    await tester.pumpWidget(MaterialApp(home: MobileDownloadsPage(controller: controller)));
+    await tester.pumpAndSettle();
+    expect(find.text('已完成 (1)'), findsOneWidget);
+    await tester.tap(find.text('异常 (3)'));
+    await tester.pumpAndSettle();
+    expect(find.text('重试'), findsNWidgets(2));
+    expect(find.text('恢复'), findsOneWidget);
+    await tester.tap(find.text('重试全部失败任务 (2)'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(api.retried, ['task-1', '2']);
+    expect(controller.activeTasks, isNotEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
   testWidgets(
     'another batch starts on page one without losing the old chapter',
     (tester) async {

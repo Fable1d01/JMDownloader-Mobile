@@ -31,6 +31,49 @@ class _StubAlbumApi implements AlbumApi {
 }
 
 void main() {
+  test('library preferences survive a restart and accept older files', () {
+    final defaults = MobilePreferencesData.fromJson({'version': 1});
+    expect(defaults.libraryGrid, isFalse);
+    expect(defaults.librarySort, LibrarySort.updated);
+    const prefs = MobilePreferencesData(libraryGrid: true, librarySort: LibrarySort.read);
+    final saved = MobilePreferencesData.fromJson(prefs.toJson());
+    expect(saved.libraryGrid, isTrue);
+    expect(saved.librarySort, LibrarySort.read);
+  });
+
+  testWidgets('detail task action always opens the active queue', (tester) async {
+    tester.view.physicalSize = const Size(360, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = FakeDownloadApi()..history = const [
+      DownloadTask(taskId: 't1', albumId: '123', photoIds: [],
+        status: 'running', downloaded: 2, total: 5, error: ''),
+    ];
+    await tester.pumpWidget(MobileJmApp(
+      albumApi: _StubAlbumApi(), authApi: FakeAuthApi(), downloadApi: api,
+      searchApi: FakeSearchApi(), settingsApi: FakeSettingsApi(),
+      preferencesController: MobilePreferencesController(),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('下载'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('异常 (0)'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无异常任务'), findsOneWidget);
+    await tester.tap(find.text('发现').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(SearchBar), 'JM123');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('下载中 40%'), findsWidgets);
+    await tester.tap(find.text('查看任务'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byTooltip('取消'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
       'MobileJmApp renders 5-tab NavigationBar on phone, queue badge, lazy auth, and theme switch',
       (tester) async {
@@ -130,7 +173,7 @@ void main() {
   });
 
   testWidgets(
-      'MobileProfilePage auto-saves settings changes and shows v1.0.6 without Material 3 text',
+      'MobileProfilePage auto-saves settings changes and shows v1.0.7 without Material 3 text',
       (tester) async {
     tester.view.physicalSize = const Size(412, 915);
     tester.view.devicePixelRatio = 1.0;
@@ -198,12 +241,12 @@ void main() {
     );
     await tester.ensureVisible(find.text('开源许可'));
     await tester.pumpAndSettle();
-    expect(find.text('Android v1.0.6'), findsOneWidget);
+    expect(find.text('Android v1.0.7'), findsOneWidget);
     expect(find.textContaining('原生 Material 3'), findsNothing);
 
     await tester.tap(find.text('开源许可'));
     await tester.pumpAndSettle();
-    expect(find.text('1.0.6'), findsOneWidget);
+    expect(find.text('1.0.7'), findsOneWidget);
     expect(find.text('0.1.0'), findsNothing);
   });
 
@@ -231,6 +274,16 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(SearchBar), findsOneWidget);
+
+    await tester.enterText(find.byType(SearchBar), '作品');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.text('搜索结果'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('搜索结果'), findsNothing);
+    expect(find.text('再按一次退出应用'), findsNothing);
+    expect(tester.widget<SearchBar>(find.byType(SearchBar)).controller!.text, isEmpty);
 
     // 在「发现」Tab 第一次按返回键提示「再按一次退出应用」。
     await tester.binding.handlePopRoute();

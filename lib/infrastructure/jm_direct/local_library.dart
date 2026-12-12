@@ -150,6 +150,31 @@ class LibraryBook {
   }
 }
 
+/// Measure only when sorting by size. Count the same local files as the
+/// deletion preview, including multiple copies, without retaining its inventory.
+Future<Map<String, int>> measureLibraryBytes(List<LibraryBook> books) async {
+  Map<String, int> measure() {
+    final result = <String, int>{};
+    for (final book in books) {
+      try {
+        var bytes = 0;
+        for (final folder in book.locations) {
+          for (final file in _preview(folder.path).files.values) {
+            bytes += file.size;
+          }
+        }
+        result[book.albumId] = bytes;
+      } on FileSystemException {
+        continue;
+      } on LibraryDeleteException {
+        continue;
+      }
+    }
+    return result;
+  }
+  return Platform.isAndroid ? Isolate.run(measure) : measure();
+}
+
 typedef _Snapshot = ({
   List<LibraryFolder> folders,
   Set<String> verifiedRoots,

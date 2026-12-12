@@ -16,16 +16,18 @@ import 'widgets/jm_network_image.dart';
 import 'widgets/mobile_confirm_dialog.dart';
 import 'widgets/mobile_status_view.dart';
 
-/// 移动端「下载」Tab：顶部 TabBar 切换进行中与已完成任务（局部精细化重建 + 封面缩略图 + 撤销删除）。
+/// 已取消的任务可手动恢复，但不参与批量重试。
 class MobileDownloadsPage extends StatelessWidget {
   const MobileDownloadsPage({
     super.key,
     required this.controller,
+    this.tabBarKey,
     this.fileOpener = const LocalFileOpener(),
     this.readingProgressController,
     this.preferencesController,
   });
 
+  final Key? tabBarKey;
   final DownloadController controller;
   final LocalFileOpener fileOpener;
   final ReadingProgressController? readingProgressController;
@@ -34,7 +36,7 @@ class MobileDownloadsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('下载'),
@@ -54,6 +56,8 @@ class MobileDownloadsPage extends StatelessWidget {
             ),
           ],
           bottom: TabBar(
+            key: tabBarKey,
+            labelPadding: const EdgeInsets.symmetric(horizontal: 4),
             tabs: [
               ListenableBuilder(
                 listenable: controller,
@@ -63,7 +67,12 @@ class MobileDownloadsPage extends StatelessWidget {
               ListenableBuilder(
                 listenable: controller,
                 builder: (context, _) =>
-                    Tab(text: '已完成 (${controller.historyTasks.length})'),
+                    Tab(text: '已完成 (${controller.completedTasks.length})'),
+              ),
+              ListenableBuilder(
+                listenable: controller,
+                builder: (context, _) =>
+                    Tab(text: '异常 (${controller.stoppedTasks.length})'),
               ),
             ],
           ),
@@ -71,12 +80,14 @@ class MobileDownloadsPage extends StatelessWidget {
         body: TabBarView(
           children: [
             _ActiveList(controller: controller),
-            _HistoryList(
-              controller: controller,
-              fileOpener: fileOpener,
-              readingProgressController: readingProgressController,
-              preferencesController: preferencesController,
-            ),
+            for (final stopped in [false, true])
+              _HistoryList(
+                stopped: stopped,
+                controller: controller,
+                fileOpener: fileOpener,
+                readingProgressController: readingProgressController,
+                preferencesController: preferencesController,
+              ),
           ],
         ),
       ),
@@ -230,12 +241,15 @@ class _ActiveTaskCardState extends State<_ActiveTaskCard> {
     final scheme = theme.colorScheme;
     final statusView = DownloadStatusView.of(task);
     final progress = task.progress;
-    final percentText =
-        progress != null ? '${(progress * 100).round()}%' : '准备中';
-    final pageCountText =
-        task.total > 0 ? '${task.downloaded}/${task.total} 页 · $percentText' : '';
-    final mergeSuffix =
-        task.merge && task.outputFormat != 'images' ? ' (合并)' : '';
+    final percentText = progress != null
+        ? '${(progress * 100).round()}%'
+        : '准备中';
+    final pageCountText = task.total > 0
+        ? '${task.downloaded}/${task.total} 页 · $percentText'
+        : '';
+    final mergeSuffix = task.merge && task.outputFormat != 'images'
+        ? ' (合并)'
+        : '';
 
     return Card.outlined(
       child: Padding(
@@ -323,7 +337,9 @@ class _ActiveTaskCardState extends State<_ActiveTaskCard> {
 }
 
 class _HistoryList extends StatefulWidget {
+  final bool stopped;
   const _HistoryList({
+    required this.stopped,
     required this.controller,
     required this.fileOpener,
     this.readingProgressController,
@@ -339,7 +355,38 @@ class _HistoryList extends StatefulWidget {
   State<_HistoryList> createState() => _HistoryListState();
 }
 
-class _HistoryListState extends State<_HistoryList> {
+class _HistoryListState extends State<_HistoryList>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  bool _retrying = false;
+
+  Future<void> _retry(List<DownloadTask> tasks) async {
+    if (_retrying || tasks.isEmpty) return;
+    final controller = widget.controller;
+    setState(() => _retrying = true);
+    var queued = 0;
+    var error = '';
+    for (final task in tasks) {
+      if (!mounted) return;
+      if (await controller.retry(task.taskId)) {
+        queued++;
+      } else {
+        error = controller.lastError;
+      }
+    }
+    if (!mounted) return;
+    setState(() => _retrying = false);
+    final failed = tasks.length - queued;
+    final message = failed == 0
+        ? '已提交重试 $queued 项'
+        : '已提交 $queued 项，$failed 项重试失败：$error';
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
   final Set<String> _pendingDeleteIds = <String>{};
   final Map<String, Timer> _deleteTimers = <String, Timer>{};
 
@@ -392,6 +439,7 @@ class _HistoryListState extends State<_HistoryList> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final listenable = widget.readingProgressController == null
         ? widget.controller
         : Listenable.merge([
@@ -402,34 +450,53 @@ class _HistoryListState extends State<_HistoryList> {
     return ListenableBuilder(
       listenable: listenable,
       builder: (context, _) {
-        final tasks = widget.controller.historyTasks
-            .where((t) => !_pendingDeleteIds.contains(t.taskId))
-            .toList(growable: false);
+        final tasks =
+            (widget.stopped
+                    ? widget.controller.stoppedTasks
+                    : widget.controller.completedTasks)
+                .where((t) => !_pendingDeleteIds.contains(t.taskId))
+                .toList(growable: false);
         if (tasks.isEmpty) {
-          return const MobileStatusView(
+          return MobileStatusView(
             icon: Icons.history_outlined,
-            message: '暂无下载历史',
+            message: widget.stopped ? '暂无异常任务' : '暂无已完成的任务',
           );
         }
         final scheme = Theme.of(context).colorScheme;
         final textTheme = Theme.of(context).textTheme;
 
+        final failures = tasks.where((t) => t.status == 'failed').toList();
+        final showBatch = failures.length > 1;
         return ListView.separated(
+          key: PageStorageKey(widget.stopped ? 'stopped' : 'completed'),
           padding: const EdgeInsets.all(16),
-          itemCount: tasks.length,
+          itemCount: tasks.length + (showBatch ? 1 : 0),
           separatorBuilder: (_, _) => const SizedBox(height: 10),
           itemBuilder: (context, index) {
-            final task = tasks[index];
+            if (showBatch && index == 0) {
+              return Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.tonalIcon(
+                  onPressed: _retrying ? null : () => _retry(failures),
+                  icon: const Icon(Icons.refresh),
+                  label: Text('重试全部失败任务 (${failures.length})'),
+                ),
+              );
+            }
+            final task = tasks[showBatch ? index - 1 : index];
             final statusView = DownloadStatusView.of(task);
             final canOpen =
                 task.status == 'completed' && task.outputDir.isNotEmpty;
             final hasDir = task.outputDir.isNotEmpty;
-            final progress =
-                widget.readingProgressController?.progressForAlbum(task.albumId);
+            final progress = widget.readingProgressController?.progressForAlbum(
+              task.albumId,
+            );
 
             return Dismissible(
               key: ValueKey(task.taskId),
-              direction: DismissDirection.endToStart,
+              direction: _retrying
+                  ? DismissDirection.none
+                  : DismissDirection.endToStart,
               background: Container(
                 alignment: Alignment.centerRight,
                 padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -437,7 +504,10 @@ class _HistoryListState extends State<_HistoryList> {
                   color: scheme.errorContainer,
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Icon(Icons.delete_outline, color: scheme.onErrorContainer),
+                child: Icon(
+                  Icons.delete_outline,
+                  color: scheme.onErrorContainer,
+                ),
               ),
               onDismissed: (_) => _scheduleDelete(task),
               child: Card.outlined(
@@ -456,8 +526,9 @@ class _HistoryListState extends State<_HistoryList> {
                             url: task.coverUrl,
                             borderRadius: BorderRadius.circular(8),
                             placeholderIcon: statusView.icon,
-                            semanticLabel:
-                                DownloadStatusView.taskDisplayTitle(task),
+                            semanticLabel: DownloadStatusView.taskDisplayTitle(
+                              task,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -483,7 +554,9 @@ class _HistoryListState extends State<_HistoryList> {
                                       : scheme.onSurfaceVariant,
                                 ),
                               ),
-                              if (progress != null && progress.appliesTo(task) &&
+                              if (canOpen &&
+                                  progress != null &&
+                                  progress.appliesTo(task) &&
                                   task.outputFormat == 'images') ...[
                                 const SizedBox(height: 2),
                                 Text(
@@ -509,7 +582,13 @@ class _HistoryListState extends State<_HistoryList> {
                             ],
                           ),
                         ),
+                        if (widget.stopped)
+                          TextButton(
+                            onPressed: _retrying ? null : () => _retry([task]),
+                            child: Text(task.status == 'failed' ? '重试' : '恢复'),
+                          ),
                         PopupMenuButton<String>(
+                          enabled: !_retrying,
                           tooltip: '更多操作',
                           onSelected: (action) {
                             switch (action) {
@@ -537,14 +616,15 @@ class _HistoryListState extends State<_HistoryList> {
                                   title: Text('在文件管理器中打开'),
                                 ),
                               ),
-                            const PopupMenuItem(
-                              value: 'redownload',
-                              child: ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: Icon(Icons.refresh),
-                                title: Text('重新下载'),
+                            if (!widget.stopped)
+                              const PopupMenuItem(
+                                value: 'redownload',
+                                child: ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: Icon(Icons.refresh),
+                                  title: Text('重新下载'),
+                                ),
                               ),
-                            ),
                             const PopupMenuItem(
                               value: 'delete',
                               child: ListTile(
@@ -570,9 +650,7 @@ class _HistoryListState extends State<_HistoryList> {
   Future<void> _openFolder(BuildContext context, String outputDir) async {
     final messenger = ScaffoldMessenger.of(context);
     if (!Directory(outputDir).existsSync()) {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('下载目录不存在')),
-      );
+      messenger.showSnackBar(const SnackBar(content: Text('下载目录不存在')));
       return;
     }
     final ok = await widget.fileOpener.openDirectory(outputDir);
@@ -643,9 +721,7 @@ class _HistoryListState extends State<_HistoryList> {
     if (task.outputFormat == 'images' ||
         (scan.packageFiles.isEmpty && scan.chapters.isNotEmpty)) {
       if (scan.chapters.isEmpty) {
-        messenger.showSnackBar(
-          const SnackBar(content: Text('本地文件不存在或已被删除')),
-        );
+        messenger.showSnackBar(const SnackBar(content: Text('本地文件不存在或已被删除')));
         return;
       }
       await openReader();
@@ -663,9 +739,7 @@ class _HistoryListState extends State<_HistoryList> {
         await openReader();
         return;
       }
-      messenger.showSnackBar(
-        const SnackBar(content: Text('本地文件不存在或已被删除')),
-      );
+      messenger.showSnackBar(const SnackBar(content: Text('本地文件不存在或已被删除')));
       return;
     }
 
@@ -711,8 +785,8 @@ class _HistoryListState extends State<_HistoryList> {
     final mime = lower.endsWith('.pdf')
         ? 'application/pdf'
         : lower.endsWith('.zip')
-            ? 'application/zip'
-            : null;
+        ? 'application/zip'
+        : null;
     final ok = await widget.fileOpener.openFile(file.path, mimeType: mime);
     if (!ok && context.mounted) {
       messenger.showSnackBar(
