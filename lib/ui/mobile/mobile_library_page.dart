@@ -10,6 +10,7 @@ import '../../infrastructure/jm_direct/local_file_opener.dart';
 import '../../infrastructure/jm_direct/local_library.dart';
 import 'mobile_comic_reader_page.dart';
 import 'mobile_preferences.dart';
+import 'mobile_theme.dart';
 import 'reading_progress_store.dart';
 import 'widgets/mobile_confirm_dialog.dart';
 import 'widgets/mobile_status_view.dart';
@@ -353,8 +354,11 @@ class MobileLibraryPageState extends State<MobileLibraryPage> {
                           ),
                     hintText: '搜索作品名或 JM 号',
                     filled: true,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(28),
+                    fillColor: Theme.of(
+                      context,
+                    ).colorScheme.surfaceContainerLow,
+                    border: const OutlineInputBorder(
+                      borderRadius: MobileStyle.field,
                       borderSide: BorderSide.none,
                     ),
                   ),
@@ -483,7 +487,7 @@ class MobileLibraryPageState extends State<MobileLibraryPage> {
       sliver: SliverGrid(
         gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
           maxCrossAxisExtent: 190,
-          mainAxisExtent: 238 + MediaQuery.textScalerOf(context).scale(14) * 3,
+          mainAxisExtent: 258 + MediaQuery.textScalerOf(context).scale(14) * 3,
           crossAxisSpacing: 12,
           mainAxisSpacing: 12,
         ),
@@ -895,12 +899,15 @@ class _BookTile extends StatelessWidget {
         if (folder.incomplete > 0) '${folder.incomplete} 章不完整',
       ],
     ];
-    const placeholder = Center(child: Icon(Icons.auto_stories_outlined));
+    final scheme = theme.colorScheme;
+    final placeholder = Center(
+      child: Icon(Icons.auto_stories_rounded, color: scheme.onPrimaryContainer),
+    );
     final fraction = _fraction(book, progress);
     final coverImage = ClipRRect(
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: MobileStyle.cover,
       child: ColoredBox(
-        color: theme.colorScheme.surfaceContainerHighest,
+        color: scheme.primaryContainer,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -913,12 +920,37 @@ class _BookTile extends StatelessWidget {
                 cacheWidth: grid ? 420 : 192,
                 errorBuilder: (_, _, _) => placeholder,
               ),
+            if (grid && fraction > 0)
+              Positioned(
+                right: 7,
+                bottom: 10,
+                child: DecoratedBox(
+                  decoration: const BoxDecoration(
+                    color: Color(0xCC0D1B2B),
+                    borderRadius: MobileStyle.cover,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 3,
+                    ),
+                    child: Text(
+                      '${(fraction * 100).floor()}%',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (fraction > 0)
               Align(
                 alignment: Alignment.bottomCenter,
                 child: LinearProgressIndicator(
                   value: fraction,
                   minHeight: 4,
+                  backgroundColor: scheme.surfaceContainerHighest,
+                  color: scheme.primary,
                   semanticsLabel: '本地阅读进度',
                 ),
               ),
@@ -926,16 +958,30 @@ class _BookTile extends StatelessWidget {
         ),
       ),
     );
-    final actions = Row(
+    final compact =
+        !grid &&
+        (MediaQuery.sizeOf(context).width < 370 ||
+            MediaQuery.textScalerOf(context).scale(14) > 18);
+    final actions = Flex(
+      direction: compact ? Axis.vertical : Axis.horizontal,
       mainAxisSize: MainAxisSize.min,
       children: [
         IconButton(
           tooltip: '章节目录',
           onPressed: onDirectory,
-          icon: const Icon(Icons.format_list_bulleted),
+          icon: Icon(
+            Icons.format_list_bulleted_rounded,
+            size: 21,
+            color: scheme.onSurfaceVariant,
+          ),
         ),
         PopupMenuButton<String>(
           tooltip: '作品操作',
+          icon: Icon(
+            Icons.more_horiz_rounded,
+            size: 21,
+            color: scheme.onSurfaceVariant,
+          ),
           enabled: onDelete != null,
           onSelected: (_) => onDelete?.call(),
           itemBuilder: (_) => [
@@ -954,7 +1000,7 @@ class _BookTile extends StatelessWidget {
       return InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: MobileStyle.cover,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -980,48 +1026,59 @@ class _BookTile extends StatelessWidget {
         ),
       );
     }
-    return InkWell(
-      onTap: onTap,
-      onLongPress: onLongPress,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 4, 10),
-        child: Row(
-          children: [
-            SizedBox(width: 64, height: 88, child: coverImage),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    book.title,
-                    style: theme.textTheme.titleMedium,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(info.join(' · '), style: theme.textTheme.bodySmall),
-                  if (progress != null && fraction > 0)
+    return Card(
+      color: selected == true && selecting
+          ? scheme.primaryContainer
+          : scheme.surfaceContainerLow,
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
+          child: Row(
+            children: [
+              SizedBox(width: 64, height: 88, child: coverImage),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      '读到 ${progress!.summaryLabel}',
-                      maxLines: 1,
+                      book.title,
+                      style: theme.textTheme.titleMedium,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.primary,
-                      ),
                     ),
-                ],
+                    const SizedBox(height: 4),
+                    Text(
+                      info.join(' · '),
+                      style: theme.textTheme.bodySmall,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (progress != null && fraction > 0)
+                      Text(
+                        '读到 ${progress!.summaryLabel}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            if (selecting)
-              Checkbox(
-                tristate: true,
-                value: selected,
-                onChanged: (_) => onTap(),
-              )
-            else
-              actions,
-          ],
+              if (selecting)
+                Checkbox(
+                  tristate: true,
+                  value: selected,
+                  onChanged: (_) => onTap(),
+                )
+              else
+                actions,
+            ],
+          ),
         ),
       ),
     );

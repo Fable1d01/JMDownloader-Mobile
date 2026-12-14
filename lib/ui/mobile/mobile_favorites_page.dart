@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../features/favorites/favorites_controller.dart';
+import 'mobile_theme.dart';
 import 'widgets/mobile_album_grid.dart';
 import 'widgets/mobile_confirm_dialog.dart';
 import 'widgets/mobile_status_view.dart';
@@ -123,17 +124,17 @@ class _MobileLoginViewState extends State<_MobileLoginView> {
           padding: const EdgeInsets.all(24),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 400),
-            child: Card.outlined(
+            child: Card(
               child: Padding(
-                padding: const EdgeInsets.all(24),
+                padding: const EdgeInsets.all(18),
                 child: AutofillGroup(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Icon(
-                        Icons.favorite_outline,
-                        size: 40,
+                        Icons.favorite_rounded,
+                        size: 36,
                         color: scheme.primary,
                       ),
                       const SizedBox(height: 12),
@@ -157,7 +158,6 @@ class _MobileLoginViewState extends State<_MobileLoginView> {
                         decoration: const InputDecoration(
                           labelText: '用户名',
                           prefixIcon: Icon(Icons.person_outline),
-                          border: OutlineInputBorder(),
                         ),
                         textInputAction: TextInputAction.next,
                       ),
@@ -169,7 +169,6 @@ class _MobileLoginViewState extends State<_MobileLoginView> {
                         decoration: InputDecoration(
                           labelText: '密码',
                           prefixIcon: const Icon(Icons.lock_outline),
-                          border: const OutlineInputBorder(),
                           suffixIcon: IconButton(
                             tooltip: _obscurePassword ? '显示密码' : '隐藏密码',
                             icon: Icon(
@@ -191,7 +190,7 @@ class _MobileLoginViewState extends State<_MobileLoginView> {
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
                             color: scheme.errorContainer,
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: MobileStyle.cover,
                           ),
                           child: Text(
                             controller.loginError,
@@ -208,7 +207,9 @@ class _MobileLoginViewState extends State<_MobileLoginView> {
                             ? const SizedBox(
                                 width: 16,
                                 height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
                               )
                             : const Icon(Icons.login),
                         label: const Text('登录'),
@@ -265,8 +266,9 @@ class _MobileFavoritesView extends StatelessWidget {
           ),
           IconButton(
             tooltip: '退出登录',
-            onPressed:
-                controller.loggingOut ? null : () => _confirmLogout(context),
+            onPressed: controller.loggingOut
+                ? null
+                : () => _confirmLogout(context),
             icon: const Icon(Icons.logout),
           ),
         ],
@@ -280,7 +282,7 @@ class _MobileFavoritesView extends StatelessWidget {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: scheme.errorContainer,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: MobileStyle.cover,
               ),
               child: Text(
                 controller.logoutError,
@@ -289,7 +291,7 @@ class _MobileFavoritesView extends StatelessWidget {
             ),
           if (folders.length > 1)
             SizedBox(
-              height: 44,
+              height: MobileStyle.chipHeight(context),
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -300,8 +302,7 @@ class _MobileFavoritesView extends StatelessWidget {
                   return FilterChip(
                     label: Text(folder.name.isEmpty ? '全部' : folder.name),
                     selected: folder.folderId == controller.folderId,
-                    onSelected: (_) =>
-                        controller.selectFolder(folder.folderId),
+                    onSelected: (_) => controller.selectFolder(folder.folderId),
                   );
                 },
               ),
@@ -319,7 +320,7 @@ class _MobileFavoritesView extends StatelessWidget {
     switch (controller.status) {
       case FavoritesStatus.idle:
       case FavoritesStatus.loading:
-        return const Center(child: CircularProgressIndicator());
+        return const MobileAlbumSkeleton();
       case FavoritesStatus.failed:
         return MobileStatusView(
           icon: Icons.error_outline,
@@ -347,8 +348,7 @@ class _MobileFavoritesView extends StatelessWidget {
           loadMoreError: controller.loadMoreError,
           onLoadMore: controller.loadMore,
           onRefresh: () => controller.loadFavorites(page: 1),
-          onOpenAlbum: (id) =>
-              onOpenAlbum(id, heroTag: 'favorites_cover_$id'),
+          onOpenAlbum: (id) => onOpenAlbum(id, heroTag: 'favorites_cover_$id'),
           onQuickDownload: onQuickDownload,
           heroTagPrefix: 'favorites',
           header: Padding(

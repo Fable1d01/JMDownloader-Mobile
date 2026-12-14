@@ -21,23 +21,58 @@ class MobileStatusView extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final effectiveColor = isError ? scheme.error : scheme.onSurfaceVariant;
+    final effectiveColor = isError ? scheme.error : scheme.primary;
 
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 360),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 48, color: effectiveColor),
-              const SizedBox(height: 12),
+              ExcludeSemantics(
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Transform.rotate(
+                      angle: -.18,
+                      child: Container(
+                        width: 72,
+                        height: 72,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(22),
+                          color: isError
+                              ? scheme.errorContainer
+                              : scheme.primaryContainer,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      width: 68,
+                      height: 68,
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(21),
+                        boxShadow: [
+                          BoxShadow(
+                            color: effectiveColor.withValues(alpha: .09),
+                            blurRadius: 14,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: Icon(icon, size: 34, color: effectiveColor),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
               Text(
                 message,
                 textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: effectiveColor,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  color: scheme.onSurface,
                 ),
               ),
               if (subtitle != null && subtitle!.isNotEmpty) ...[
@@ -50,10 +85,7 @@ class MobileStatusView extends StatelessWidget {
                   ),
                 ),
               ],
-              if (action != null) ...[
-                const SizedBox(height: 16),
-                action!,
-              ],
+              if (action != null) ...[const SizedBox(height: 16), action!],
             ],
           ),
         ),

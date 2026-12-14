@@ -60,7 +60,7 @@ class MobilePreferencesData {
     this.libraryGrid = false,
     this.librarySort = LibrarySort.updated,
     this.themeMode = ThemeMode.system,
-    this.useDynamicColor = true,
+    this.useDynamicColor = false,
     this.readerMode = ReaderMode.vertical,
     this.readerTapToTurn = true,
     this.readerKeepScreenOn = false,
@@ -106,7 +106,7 @@ class MobilePreferencesData {
               .firstOrNull ??
           LibrarySort.updated,
       themeMode: themeMode,
-      useDynamicColor: json['use_dynamic_color'] as bool? ?? true,
+      useDynamicColor: json['use_dynamic_color'] as bool? ?? false,
       readerMode: ReaderMode.fromWire(json['reader_mode'] as String?),
       readerTapToTurn: json['reader_tap_to_turn'] as bool? ?? true,
       readerKeepScreenOn: json['reader_keep_screen_on'] as bool? ?? false,
@@ -197,7 +197,7 @@ class MobilePreferencesController extends ChangeNotifier {
   bool libraryGrid = false;
   LibrarySort librarySort = LibrarySort.updated;
   ThemeMode themeMode = ThemeMode.system;
-  bool useDynamicColor = true;
+  bool useDynamicColor = false;
   ReaderMode readerMode = ReaderMode.vertical;
   bool readerTapToTurn = true;
   bool readerKeepScreenOn = false;

@@ -173,7 +173,7 @@ void main() {
   });
 
   testWidgets(
-      'MobileProfilePage auto-saves settings changes and shows v1.0.7 without Material 3 text',
+      'MobileProfilePage auto-saves settings changes and shows v1.0.8 without Material 3 text',
       (tester) async {
     tester.view.physicalSize = const Size(412, 915);
     tester.view.devicePixelRatio = 1.0;
@@ -241,12 +241,12 @@ void main() {
     );
     await tester.ensureVisible(find.text('开源许可'));
     await tester.pumpAndSettle();
-    expect(find.text('Android v1.0.7'), findsOneWidget);
+    expect(find.text('Android v1.0.8'), findsOneWidget);
     expect(find.textContaining('原生 Material 3'), findsNothing);
 
     await tester.tap(find.text('开源许可'));
     await tester.pumpAndSettle();
-    expect(find.text('1.0.7'), findsOneWidget);
+    expect(find.text('1.0.8'), findsOneWidget);
     expect(find.text('0.1.0'), findsNothing);
   });
 

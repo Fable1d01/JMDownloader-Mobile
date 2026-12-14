@@ -29,7 +29,10 @@ abstract final class JmCoverCacheManager {
         return 0;
       }
       var total = 0;
-      await for (final entity in cacheDir.list(recursive: true, followLinks: false)) {
+      await for (final entity in cacheDir.list(
+        recursive: true,
+        followLinks: false,
+      )) {
         if (entity is File) {
           total += await entity.length();
         }
@@ -127,11 +130,17 @@ class JmNetworkImage extends StatelessWidget {
       return Container(
         width: width,
         height: height,
-        color: scheme.surfaceContainerHighest,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [scheme.primaryContainer, scheme.surfaceContainerHigh],
+          ),
+        ),
         alignment: Alignment.center,
         child: Icon(
           icon,
-          color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+          color: scheme.onPrimaryContainer.withValues(alpha: 0.65),
         ),
       );
     }
@@ -140,16 +149,18 @@ class JmNetworkImage extends StatelessWidget {
     if (trimmedUrl.isEmpty) {
       content = buildPlaceholder(placeholderIcon);
     } else {
-      final headers = config?.headersProvider?.call(trimmedUrl) ??
+      final headers =
+          config?.headersProvider?.call(trimmedUrl) ??
           JmConstants.imageHeaders(JmConstants.authDomain);
       content = LayoutBuilder(
         builder: (context, constraints) {
-          final resolvedWidth = memCacheWidth ??
+          final resolvedWidth =
+              memCacheWidth ??
               (constraints.maxWidth.isFinite && constraints.maxWidth > 0
                   ? (constraints.maxWidth * dpr).round().clamp(1, 1024)
                   : (width != null && width!.isFinite
-                      ? (width! * dpr).round().clamp(1, 1024)
-                      : null));
+                        ? (width! * dpr).round().clamp(1, 1024)
+                        : null));
           return CachedNetworkImage(
             imageUrl: trimmedUrl,
             cacheManager: config?.cacheManager ?? JmCoverCacheManager.instance,
@@ -173,11 +184,7 @@ class JmNetworkImage extends StatelessWidget {
       content = ClipRRect(borderRadius: borderRadius!, child: content);
     }
     if (semanticLabel != null && semanticLabel!.isNotEmpty) {
-      content = Semantics(
-        image: true,
-        label: semanticLabel,
-        child: content,
-      );
+      content = Semantics(image: true, label: semanticLabel, child: content);
     }
     if (heroTag != null) {
       content = Hero(tag: heroTag!, child: content);

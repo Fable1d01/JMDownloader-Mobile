@@ -98,8 +98,7 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
 
   late ReaderMode _mode =
       widget.preferencesController?.readerMode ?? ReaderMode.vertical;
-  late bool _tapToTurn =
-      widget.preferencesController?.readerTapToTurn ?? true;
+  late bool _tapToTurn = widget.preferencesController?.readerTapToTurn ?? true;
   late bool _keepScreenOn =
       widget.preferencesController?.readerKeepScreenOn ?? false;
   late ReaderBackground _background =
@@ -139,8 +138,9 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
 
   @override
   void dispose() {
-    _itemPositionsListener.itemPositions
-        .removeListener(_onItemPositionsChanged);
+    _itemPositionsListener.itemPositions.removeListener(
+      _onItemPositionsChanged,
+    );
     _verticalTransformController.removeListener(_onVerticalTransformChanged);
     _verticalTransformController.dispose();
     _pageController?.dispose();
@@ -314,9 +314,7 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
         null,
         FileImage(images[idx]),
       );
-      unawaited(
-        precacheImage(provider, context).catchError((Object _) {}),
-      );
+      unawaited(precacheImage(provider, context).catchError((Object _) {}));
     }
   }
 
@@ -396,12 +394,7 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
     final pos = _doubleTapDetails?.localPosition ?? Offset.zero;
     const scale = 2.2;
     final matrix = Matrix4.identity()
-      ..translateByDouble(
-        -pos.dx * (scale - 1),
-        -pos.dy * (scale - 1),
-        0,
-        1,
-      )
+      ..translateByDouble(-pos.dx * (scale - 1), -pos.dy * (scale - 1), 0, 1)
       ..scaleByDouble(scale, scale, 1, 1);
     _verticalTransformController.value = matrix;
   }
@@ -600,9 +593,7 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
     final messenger = ScaffoldMessenger.of(context);
     final ok = await widget.fileOpener.openFile(file.path);
     if (!ok && mounted) {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('未找到可打开此图片的外部应用')),
-      );
+      messenger.showSnackBar(const SnackBar(content: Text('未找到可打开此图片的外部应用')));
     }
   }
 
@@ -642,11 +633,17 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
     final hasNext = _chapterIndex < widget.chapters.length - 1;
     final targetWidth = _decodeTargetWidth(context);
     final viewportWidth = MediaQuery.sizeOf(context).width;
-    final sliderValue =
-        (_sliderDragValue ?? _currentPage.toDouble()).clamp(
-          1.0,
-          images.isEmpty ? 1.0 : images.length.toDouble(),
-        );
+    const toolbar = Color(0xE6111E2D);
+    final textScale = MediaQuery.textScalerOf(context);
+    final buttonStyle = TextButton.styleFrom(
+      foregroundColor: Colors.white,
+      disabledForegroundColor: Colors.white54,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+    );
+    final sliderValue = (_sliderDragValue ?? _currentPage.toDouble()).clamp(
+      1.0,
+      images.isEmpty ? 1.0 : images.length.toDouble(),
+    );
 
     return Focus(
       autofocus: true,
@@ -670,7 +667,11 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
                 left: 0,
                 right: 0,
                 child: AppBar(
-                  backgroundColor: Colors.black.withValues(alpha: 0.72),
+                  backgroundColor: toolbar,
+                  systemOverlayStyle: SystemUiOverlayStyle.light,
+                  toolbarHeight:
+                      (textScale.scale(16) + textScale.scale(12)) * 1.45 + 18,
+                  titleSpacing: 0,
                   foregroundColor: Colors.white,
                   title: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -680,7 +681,10 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
                         widget.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 16),
+                        style: const TextStyle(
+                          fontSize: 16,
+                          color: Colors.white,
+                        ),
                       ),
                       if (widget.chapters.length > 1)
                         Text(
@@ -706,15 +710,33 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
                       onPressed: _openSettingsSheet,
                       icon: const Icon(Icons.tune),
                     ),
-                    IconButton(
-                      tooltip: '外部打开当前页',
-                      onPressed: _openCurrentImageExternally,
-                      icon: const Icon(Icons.open_in_new),
-                    ),
-                    IconButton(
-                      tooltip: '在文件管理器中打开',
-                      onPressed: _openInFileManager,
-                      icon: const Icon(Icons.folder_open_outlined),
+                    PopupMenuButton<String>(
+                      tooltip: '更多操作',
+                      onSelected: (action) {
+                        if (action == 'image') {
+                          _openCurrentImageExternally();
+                        } else {
+                          _openInFileManager();
+                        }
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: 'image',
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(Icons.open_in_new),
+                            title: Text('外部打开当前页'),
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'folder',
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(Icons.folder_open_outlined),
+                            title: Text('在文件管理器中打开'),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -725,7 +747,7 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
                 right: 0,
                 bottom: 0,
                 child: Container(
-                  color: Colors.black.withValues(alpha: 0.72),
+                  color: toolbar,
                   padding: EdgeInsets.fromLTRB(
                     12,
                     4,
@@ -738,9 +760,9 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
                       if (images.length > 1)
                         SliderTheme(
                           data: SliderTheme.of(context).copyWith(
-                            activeTrackColor: Colors.white,
+                            activeTrackColor: const Color(0xFF85D4FF),
                             inactiveTrackColor: Colors.white24,
-                            thumbColor: Colors.white,
+                            thumbColor: const Color(0xFFBDE8FF),
                           ),
                           child: Slider(
                             value: sliderValue,
@@ -760,22 +782,27 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
                         children: [
                           if (widget.chapters.length > 1)
                             TextButton(
+                              style: buttonStyle,
                               onPressed: hasPrev
                                   ? () => _switchChapter(_chapterIndex - 1)
                                   : null,
                               child: const Text('上一章'),
                             ),
-                          const Spacer(),
-                          Text(
-                            '$_currentPage / ${images.length}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w600,
+                          Expanded(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                '${sliderValue.round()} / ${images.length}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             ),
                           ),
-                          const Spacer(),
                           if (widget.chapters.length > 1)
                             TextButton(
+                              style: buttonStyle,
                               onPressed: hasNext
                                   ? () => _switchChapter(_chapterIndex + 1)
                                   : null,
@@ -798,8 +825,10 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
     List<File> images,
     int targetWidth,
   ) {
-    final initialIndex =
-        (_currentPage - 1).clamp(0, images.isEmpty ? 0 : images.length - 1);
+    final initialIndex = (_currentPage - 1).clamp(
+      0,
+      images.isEmpty ? 0 : images.length - 1,
+    );
     return InteractiveViewer(
       transformationController: _verticalTransformController,
       minScale: 1.0,
@@ -845,20 +874,14 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
         _precacheAround();
       },
       itemBuilder: (context, index) {
-        return _PagedZoomImage(
-          file: images[index],
-          cacheWidth: targetWidth,
-        );
+        return _PagedZoomImage(file: images[index], cacheWidth: targetWidth);
       },
     );
   }
 }
 
 class _PagedZoomImage extends StatefulWidget {
-  const _PagedZoomImage({
-    required this.file,
-    required this.cacheWidth,
-  });
+  const _PagedZoomImage({required this.file, required this.cacheWidth});
 
   final File file;
   final int cacheWidth;
@@ -936,8 +959,8 @@ class _ReaderImagePage extends StatelessWidget {
         // start, pushing the target page outside the viewport before decode.
         frameBuilder: fit == BoxFit.fitWidth
             ? (context, child, frame, _) => frame == null
-                ? SizedBox(height: MediaQuery.sizeOf(context).height)
-                : child
+                  ? SizedBox(height: MediaQuery.sizeOf(context).height)
+                  : child
             : null,
         gaplessPlayback: fit != BoxFit.fitWidth,
         errorBuilder: (_, _, _) => Container(

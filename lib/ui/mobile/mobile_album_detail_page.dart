@@ -13,6 +13,7 @@ import '../../infrastructure/jm_direct/local_file_opener.dart';
 import '../../infrastructure/jm_direct/local_library.dart';
 import 'mobile_comic_reader_page.dart';
 import 'mobile_preferences.dart';
+import 'mobile_theme.dart';
 import 'reading_progress_store.dart';
 import 'widgets/jm_network_image.dart';
 import 'widgets/mobile_status_view.dart';
@@ -561,6 +562,12 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
     }
     return Material(
       color: Theme.of(context).colorScheme.surfaceContainerLow,
+      shape: Border(
+        top: BorderSide(
+          color: Theme.of(context).colorScheme.outlineVariant,
+          width: .7,
+        ),
+      ),
       child: SafeArea(
         top: false,
         minimum: const EdgeInsets.fromLTRB(16, 8, 16, 10),
@@ -578,7 +585,6 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
             ),
             const SizedBox(width: 12),
             Expanded(
-              flex: 1,
               child: FilledButton.icon(
                 onPressed: primaryAction,
                 style: FilledButton.styleFrom(
@@ -681,8 +687,15 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
                   Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: scheme.surfaceContainerLow,
-                      borderRadius: BorderRadius.circular(16),
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          scheme.primaryContainer,
+                          scheme.surfaceContainerLow,
+                        ],
+                      ),
+                      borderRadius: MobileStyle.panel,
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -829,66 +842,109 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
                     final epState = _episodeState(active, episode.photoId);
                     final subtitleText = epState.statusLabel;
 
-                    return ListTile(
-                      selected: selected,
-                      leading: _selectionMode
-                          ? Checkbox(
-                              value: selected,
-                              onChanged: (_) => _togglePhoto(episode.photoId),
-                            )
-                          : CircleAvatar(
-                              radius: 16,
-                              child: Text(order, style: textTheme.labelSmall),
-                            ),
-                      title: Text(
-                        episode.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: Material(
+                        color: selected
+                            ? scheme.primaryContainer
+                            : scheme.surfaceContainerLow,
+                        borderRadius: MobileStyle.cover,
+                        clipBehavior: Clip.antiAlias,
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.only(
+                            left: 12,
+                            right: 4,
+                          ),
+                          selected: selected,
+                          selectedColor: scheme.onPrimaryContainer,
+                          leading: _selectionMode
+                              ? Checkbox(
+                                  value: selected,
+                                  onChanged: (_) =>
+                                      _togglePhoto(episode.photoId),
+                                )
+                              : CircleAvatar(
+                                  radius: 17,
+                                  backgroundColor: epState.local != null
+                                      ? scheme.primaryContainer
+                                      : scheme.surfaceContainer,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(4),
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        order,
+                                        style: textTheme.labelMedium?.copyWith(
+                                          color: epState.local != null
+                                              ? scheme.onPrimaryContainer
+                                              : scheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                          title: Text(
+                            episode.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: subtitleText == null
+                              ? null
+                              : Text(
+                                  subtitleText,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color:
+                                        epState.missing &&
+                                            epState.local == null &&
+                                            epState.exported == null &&
+                                            epState.activeTask == null
+                                        ? scheme.error
+                                        : scheme.primary,
+                                  ),
+                                ),
+                          trailing: _selectionMode
+                              ? null
+                              : epState.activeTask != null
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : epState.local != null ||
+                                    epState.exported != null
+                              ? IconButton(
+                                  tooltip: '章节操作',
+                                  icon: Icon(
+                                    epState.local != null
+                                        ? Icons.more_horiz
+                                        : Icons.check_circle_outline,
+                                    color: scheme.primary,
+                                  ),
+                                  onPressed: () => _openEpisodeActions(
+                                    album,
+                                    episode,
+                                    index,
+                                    epState,
+                                  ),
+                                )
+                              : null,
+                          onTap: _selectionMode
+                              ? () => _togglePhoto(episode.photoId)
+                              : epState.local != null
+                              ? () =>
+                                    _readChapter(album, episode, epState.local!)
+                              : () => _openEpisodeActions(
+                                  album,
+                                  episode,
+                                  index,
+                                  epState,
+                                ),
+                          onLongPress: () =>
+                              _enterSelectionWith(episode.photoId),
+                        ),
                       ),
-                      subtitle: subtitleText == null
-                          ? null
-                          : Text(
-                              subtitleText,
-                              style: textTheme.bodySmall?.copyWith(
-                                color: scheme.primary,
-                              ),
-                            ),
-                      trailing: _selectionMode
-                          ? null
-                          : epState.activeTask != null
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : epState.local != null || epState.exported != null
-                          ? IconButton(
-                              tooltip: '章节操作',
-                              icon: Icon(
-                                epState.local != null
-                                    ? Icons.more_horiz
-                                    : Icons.check_circle_outline,
-                                color: scheme.primary,
-                              ),
-                              onPressed: () => _openEpisodeActions(
-                                album,
-                                episode,
-                                index,
-                                epState,
-                              ),
-                            )
-                          : null,
-                      onTap: _selectionMode
-                          ? () => _togglePhoto(episode.photoId)
-                          : epState.local != null
-                          ? () => _readChapter(album, episode, epState.local!)
-                          : () => _openEpisodeActions(
-                              album,
-                              episode,
-                              index,
-                              epState,
-                            ),
-                      onLongPress: () => _enterSelectionWith(episode.photoId),
                     );
                   }, childCount: album.episodes.length),
                 );
@@ -973,13 +1029,13 @@ class _MobileCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 112,
+      width: (MediaQuery.sizeOf(context).width * .28).clamp(82.0, 112.0),
       child: AspectRatio(
         aspectRatio: 3 / 4,
         child: JmNetworkImage(
           url: url,
           fit: BoxFit.cover,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: MobileStyle.cover,
           heroTag: heroTag,
           semanticLabel: title,
         ),

@@ -1,8 +1,12 @@
 # JMDownloader Mobile
 
-JMDownloader 的 Android 移动端应用（包名 `com.jmdownloader.app`，当前版本 `1.0.7`），基于 Flutter（Material 3）与纯 Dart 直连客户端构建。无需部署额外后端服务，即可在手机与平板上直接完成搜索发现、详情查看、账号收藏同步、多任务并发下载/打包及本地离线漫画阅读。
+JMDownloader 的 Android 移动端应用（包名 `com.jmdownloader.app`，当前版本 `1.0.8`），基于 Flutter（Material 3）与纯 Dart 直连客户端构建。无需部署额外后端服务，即可在手机与平板上直接完成搜索发现、详情查看、账号收藏同步、多任务并发下载/打包及本地离线漫画阅读。
 
 [下载 Android 发行版（APK）](https://github.com/Fable1d01/JMDownloader-Mobile/releases/latest)
+
+在「我的 → 关于 → 检查更新」手动查询 GitHub 正式版。确认下载后可查看进度、取消或重试。首次安装可能需要在 Android 系统设置中允许本应用安装软件包，返回后点击「继续安装」。系统会再次要求确认。启动时不会自动检查或下载。
+
+发布更新时请使用递增的三段式版本号和 Android versionCode，沿用原正式签名。例如标签 `v1.0.8` 对应 `JMDownloader-Mobile-1.0.8.apk` 和 versionName `1.0.8`。将通用 APK 上传为正式 Release 附件并设为 Latest。客户端依赖 GitHub 提供的 SHA-256 摘要，拒绝缺失校验信息、包名或签名不符、版本未递增的安装包。
 
 > [!NOTE]
 > **生成式 AI 使用告示**：本仓库包含由生成式 AI 辅助编写和生成的代码与文档内容，使用或二次开发前请自行审阅与验证。

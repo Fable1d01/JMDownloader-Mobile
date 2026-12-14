@@ -2,7 +2,94 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../features/search/models.dart';
+import '../mobile_theme.dart';
 import 'jm_network_image.dart';
+
+class _GridLayout {
+  _GridLayout(BuildContext context, double width) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final text = Theme.of(context).textTheme;
+    final available = (width - 32).clamp(160.0, double.infinity);
+    final columns = (available / 210).ceil().clamp(2, 6);
+    coverHeight = ((available - 12 * (columns - 1)) / columns) * 4 / 3;
+    final footer =
+        scaler.scale(text.bodyMedium?.fontSize ?? 14) * 2.5 +
+        scaler.scale(text.bodySmall?.fontSize ?? 12) * 1.4 +
+        22;
+    delegate = SliverGridDelegateWithFixedCrossAxisCount(
+      crossAxisCount: columns,
+      mainAxisExtent: coverHeight + footer,
+      crossAxisSpacing: 12,
+      mainAxisSpacing: 12,
+    );
+  }
+  late final double coverHeight;
+  late final SliverGridDelegateWithFixedCrossAxisCount delegate;
+}
+
+/// A static placeholder uses the exact dimensions of the final covers.
+/// Avoid running an animation in an offstage tab.
+class MobileAlbumSkeleton extends StatelessWidget {
+  const MobileAlbumSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      label: '正在加载作品',
+      liveRegion: true,
+      child: ExcludeSemantics(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final layout = _GridLayout(context, constraints.maxWidth);
+            return GridView.builder(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                16 + MediaQuery.textScalerOf(context).scale(12) * 1.4,
+                16,
+                12,
+              ),
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: layout.delegate,
+              itemCount: layout.delegate.crossAxisCount * 4,
+              itemBuilder: (_, _) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    height: layout.coverHeight,
+                    decoration: BoxDecoration(
+                      borderRadius: MobileStyle.cover,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          scheme.surfaceContainerHigh,
+                          scheme.surfaceContainerHighest,
+                        ],
+                      ),
+                    ),
+                  ),
+                  for (final length in [.85, .48])
+                    FractionallySizedBox(
+                      widthFactor: length,
+                      child: Container(
+                        height: 10,
+                        margin: const EdgeInsets.only(top: 10),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHighest,
+                          borderRadius: MobileStyle.cover,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
 
 /// 移动端无限滚动本子网格：支持下拉刷新、触底及不满屏自动加载下一页、自适应列数与字体缩放、长按快捷操作。
 class MobileAlbumGrid extends StatefulWidget {
@@ -152,26 +239,9 @@ class _MobileAlbumGridState extends State<MobileAlbumGrid> {
 
   @override
   Widget build(BuildContext context) {
-    final textScaler = MediaQuery.textScalerOf(context);
-    final textTheme = Theme.of(context).textTheme;
-    final titleFontSize = textTheme.bodyMedium?.fontSize ?? 14;
-    final metaFontSize = textTheme.bodySmall?.fontSize ?? 12;
-
     return LayoutBuilder(
       builder: (context, constraints) {
-        final maxWidth = constraints.maxWidth.isFinite
-            ? constraints.maxWidth
-            : MediaQuery.sizeOf(context).width;
-        final availableWidth = (maxWidth - 32).clamp(160.0, double.infinity);
-        final crossAxisCount = (availableWidth / 210).ceil().clamp(2, 6);
-        final cardWidth =
-            (availableWidth - 12 * (crossAxisCount - 1)) / crossAxisCount;
-        final coverHeight = cardWidth * 4 / 3;
-        final footerHeight =
-            textScaler.scale(titleFontSize) * 1.25 * 2 +
-            textScaler.scale(metaFontSize) * 1.25 +
-            26;
-
+        final layout = _GridLayout(context, constraints.maxWidth);
         return RefreshIndicator(
           onRefresh: _handleRefresh,
           child: CustomScrollView(
@@ -183,33 +253,23 @@ class _MobileAlbumGridState extends State<MobileAlbumGrid> {
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                 sliver: SliverGrid(
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: crossAxisCount,
-                    mainAxisExtent: coverHeight + footerHeight,
-                    crossAxisSpacing: 12,
-                    mainAxisSpacing: 12,
-                  ),
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final item = widget.items[index];
-                      final heroTag = widget.heroTagPrefix != null
-                          ? '${widget.heroTagPrefix}_cover_${item.albumId}'
-                          : null;
-                      return _MobileAlbumCard(
-                        item: item,
-                        coverHeight: coverHeight,
-                        heroTag: heroTag,
-                        onTap: () => widget.onOpenAlbum(item.albumId),
-                        onLongPress: () => _showItemActions(item),
-                      );
-                    },
-                    childCount: widget.items.length,
-                  ),
+                  gridDelegate: layout.delegate,
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    final item = widget.items[index];
+                    final heroTag = widget.heroTagPrefix != null
+                        ? '${widget.heroTagPrefix}_cover_${item.albumId}'
+                        : null;
+                    return _MobileAlbumCard(
+                      item: item,
+                      coverHeight: layout.coverHeight,
+                      heroTag: heroTag,
+                      onTap: () => widget.onOpenAlbum(item.albumId),
+                      onLongPress: () => _showItemActions(item),
+                    );
+                  }, childCount: widget.items.length),
                 ),
               ),
-              SliverToBoxAdapter(
-                child: _buildFooter(context),
-              ),
+              SliverToBoxAdapter(child: _buildFooter(context)),
             ],
           ),
         );
@@ -264,7 +324,9 @@ class _MobileAlbumGridState extends State<MobileAlbumGrid> {
         child: Center(
           child: Text(
             '已加载全部 ${widget.items.length} 项',
-            style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            style: textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
           ),
         ),
       );
@@ -294,8 +356,11 @@ class _MobileAlbumCard extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
 
-    return Card.filled(
+    return Material(
+      color: Colors.transparent,
+      borderRadius: MobileStyle.cover,
       child: InkWell(
+        borderRadius: MobileStyle.cover,
         onTap: onTap,
         onLongPress: onLongPress,
         child: Column(
@@ -305,6 +370,7 @@ class _MobileAlbumCard extends StatelessWidget {
               height: coverHeight,
               child: JmNetworkImage(
                 url: item.coverUrl,
+                borderRadius: MobileStyle.cover,
                 fit: BoxFit.cover,
                 heroTag: heroTag,
                 semanticLabel: item.title,
@@ -312,7 +378,7 @@ class _MobileAlbumCard extends StatelessWidget {
             ),
             Expanded(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                padding: const EdgeInsets.fromLTRB(2, 8, 2, 4),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -325,7 +391,7 @@ class _MobileAlbumCard extends StatelessWidget {
                         height: 1.25,
                       ),
                     ),
-                    const Spacer(),
+                    const SizedBox(height: 3),
                     Text(
                       'JM${item.albumId}',
                       maxLines: 1,

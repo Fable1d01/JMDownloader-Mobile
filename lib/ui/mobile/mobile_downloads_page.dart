@@ -11,6 +11,7 @@ import '../../features/download/download_controller.dart';
 import '../../infrastructure/jm_direct/local_file_opener.dart';
 import 'mobile_comic_reader_page.dart';
 import 'mobile_preferences.dart';
+import 'mobile_theme.dart';
 import 'reading_progress_store.dart';
 import 'widgets/jm_network_image.dart';
 import 'widgets/mobile_confirm_dialog.dart';
@@ -247,11 +248,16 @@ class _ActiveTaskCardState extends State<_ActiveTaskCard> {
     final pageCountText = task.total > 0
         ? '${task.downloaded}/${task.total} 页 · $percentText'
         : '';
+    final stateLabel = switch (task.status) {
+      'running' when task.total > 0 => '下载中',
+      'packaging' => '打包中',
+      _ => statusView.label,
+    };
     final mergeSuffix = task.merge && task.outputFormat != 'images'
         ? ' (合并)'
         : '';
 
-    return Card.outlined(
+    return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Row(
@@ -262,7 +268,7 @@ class _ActiveTaskCardState extends State<_ActiveTaskCard> {
               height: 64,
               child: JmNetworkImage(
                 url: task.coverUrl,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: MobileStyle.cover,
                 placeholderIcon: statusView.icon,
                 semanticLabel: DownloadStatusView.taskDisplayTitle(task),
               ),
@@ -282,21 +288,22 @@ class _ActiveTaskCardState extends State<_ActiveTaskCard> {
                   Semantics(
                     label: '下载进度',
                     value: percentText,
-                    child: LinearProgressIndicator(value: progress),
+                    child: LinearProgressIndicator(
+                      value: progress,
+                      minHeight: 6,
+                    ),
                   ),
                   const SizedBox(height: 8),
-                  Row(
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 10,
+                    runSpacing: 3,
                     children: [
-                      Expanded(
-                        child: Text(
-                          '${statusView.label} · ${statusView.formatLabel}$mergeSuffix',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall,
-                        ),
+                      Text(
+                        '$stateLabel · ${statusView.formatLabel}$mergeSuffix',
+                        style: theme.textTheme.bodySmall,
                       ),
-                      if (pageCountText.isNotEmpty) ...[
-                        const SizedBox(width: 8),
+                      if (pageCountText.isNotEmpty)
                         Text(
                           pageCountText,
                           style: theme.textTheme.bodySmall?.copyWith(
@@ -304,7 +311,6 @@ class _ActiveTaskCardState extends State<_ActiveTaskCard> {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                      ],
                     ],
                   ),
                   if (task.error.isNotEmpty) ...[
@@ -502,7 +508,7 @@ class _HistoryListState extends State<_HistoryList>
                 padding: const EdgeInsets.symmetric(horizontal: 20),
                 decoration: BoxDecoration(
                   color: scheme.errorContainer,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: MobileStyle.panel,
                 ),
                 child: Icon(
                   Icons.delete_outline,
@@ -510,7 +516,13 @@ class _HistoryListState extends State<_HistoryList>
                 ),
               ),
               onDismissed: (_) => _scheduleDelete(task),
-              child: Card.outlined(
+              child: Card(
+                color: task.status == 'failed'
+                    ? Color.alphaBlend(
+                        scheme.error.withValues(alpha: .055),
+                        scheme.surfaceContainerLow,
+                      )
+                    : null,
                 child: InkWell(
                   onTap: canOpen
                       ? () => _openCompletedTask(context, task)
@@ -524,7 +536,7 @@ class _HistoryListState extends State<_HistoryList>
                           height: 64,
                           child: JmNetworkImage(
                             url: task.coverUrl,
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: MobileStyle.cover,
                             placeholderIcon: statusView.icon,
                             semanticLabel: DownloadStatusView.taskDisplayTitle(
                               task,
@@ -544,11 +556,13 @@ class _HistoryListState extends State<_HistoryList>
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                '${statusView.label} · ${statusView.formatLabel}'
-                                '${canOpen ? ' · 点击直接打开' : ''}',
+                                '${statusView.label} · ${statusView.formatLabel}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: textTheme.bodySmall?.copyWith(
+                                  fontWeight: task.status == 'failed'
+                                      ? FontWeight.w600
+                                      : null,
                                   color: task.status == 'failed'
                                       ? scheme.error
                                       : scheme.onSurfaceVariant,
@@ -584,6 +598,14 @@ class _HistoryListState extends State<_HistoryList>
                         ),
                         if (widget.stopped)
                           TextButton(
+                            style: TextButton.styleFrom(
+                              backgroundColor: scheme.primaryContainer,
+                              foregroundColor: scheme.onPrimaryContainer,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                              minimumSize: const Size(48, 36),
+                            ),
                             onPressed: _retrying ? null : () => _retry([task]),
                             child: Text(task.status == 'failed' ? '重试' : '恢复'),
                           ),

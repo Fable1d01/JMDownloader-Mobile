@@ -8,6 +8,7 @@ import '../../features/search/search_controller.dart';
 import '../../infrastructure/jm_direct/local_file_opener.dart';
 import 'mobile_comic_reader_page.dart';
 import 'mobile_preferences.dart';
+import 'mobile_theme.dart';
 import 'reading_progress_store.dart';
 import 'widgets/jm_network_image.dart';
 import 'widgets/mobile_album_grid.dart';
@@ -49,12 +50,17 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
   String? _dismissedClipboardId;
   String? _lastCheckedClipboardText;
 
-  static final RegExp _idQuery =
-      RegExp(r'^\s*(?:JM)?\s*\d+\s*$', caseSensitive: false);
-  static final RegExp _clipboardExactId =
-      RegExp(r'^\s*(?:JM|jm|车号[：:\s]*)?(\d{5,8})\s*$');
-  static final RegExp _clipboardJmTag =
-      RegExp(r'\bJM(\d{5,8})\b', caseSensitive: false);
+  static final RegExp _idQuery = RegExp(
+    r'^\s*(?:JM)?\s*\d+\s*$',
+    caseSensitive: false,
+  );
+  static final RegExp _clipboardExactId = RegExp(
+    r'^\s*(?:JM|jm|车号[：:\s]*)?(\d{5,8})\s*$',
+  );
+  static final RegExp _clipboardJmTag = RegExp(
+    r'\bJM(\d{5,8})\b',
+    caseSensitive: false,
+  );
 
   @override
   void initState() {
@@ -93,12 +99,15 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
         return;
       }
       final text = data?.text?.trim() ?? '';
-      if (text.isEmpty || text.length > 120 || text == _lastCheckedClipboardText) {
+      if (text.isEmpty ||
+          text.length > 120 ||
+          text == _lastCheckedClipboardText) {
         return;
       }
       _lastCheckedClipboardText = text;
       final match =
-          _clipboardExactId.firstMatch(text) ?? _clipboardJmTag.firstMatch(text);
+          _clipboardExactId.firstMatch(text) ??
+          _clipboardJmTag.firstMatch(text);
       final albumId = match?.group(1);
       if (albumId != null &&
           albumId.isNotEmpty &&
@@ -215,7 +224,9 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
     final matched = index >= 0;
     if (!matched) {
       if (entry.chapterId.isNotEmpty) {
-        messenger.showSnackBar(const SnackBar(content: Text('上次阅读的章节已缺失，请重新下载')));
+        messenger.showSnackBar(
+          const SnackBar(content: Text('上次阅读的章节已缺失，请重新下载')),
+        );
         return;
       }
       final choice = await chooseLocalChapter(context, scan.chapters);
@@ -330,8 +341,8 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
                               trailing: IconButton(
                                 tooltip: '删除记录',
                                 icon: const Icon(Icons.close),
-                                onPressed: () => widget.controller
-                                    .removeHistoryEntry(entry),
+                                onPressed: () =>
+                                    widget.controller.removeHistoryEntry(entry),
                               ),
                               onTap: () {
                                 Navigator.of(sheetContext).pop();
@@ -353,7 +364,35 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('发现'),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(10),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Theme.of(context).colorScheme.primary,
+                    Theme.of(
+                      context,
+                    ).colorScheme.primary.withValues(alpha: .78),
+                  ],
+                ),
+              ),
+              child: Icon(
+                Icons.auto_stories_rounded,
+                color: Theme.of(context).colorScheme.onPrimary,
+                size: 20,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Text('发现'),
+          ],
+        ),
         actions: [
           IconButton(
             tooltip: '搜索记录',
@@ -369,7 +408,7 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: SearchBar(
               controller: _queryController,
-              hintText: '搜索关键词，或直接输入 JM 号',
+              hintText: '搜索关键词或 JM 号',
               leading: const Icon(Icons.search),
               elevation: const WidgetStatePropertyAll<double>(0),
               textInputAction: TextInputAction.search,
@@ -385,10 +424,14 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
                           icon: const Icon(Icons.close),
                         ),
                 ),
-                IconButton(
+                IconButton.filled(
                   tooltip: '搜索',
                   onPressed: () => _submit(),
-                  icon: const Icon(Icons.arrow_forward),
+                  icon: Icon(
+                    Icons.arrow_forward_rounded,
+                    size: 21,
+                    color: Theme.of(context).colorScheme.onPrimary,
+                  ),
                 ),
               ],
               onChanged: (value) {
@@ -401,7 +444,7 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
             ),
           ),
           SizedBox(
-            height: 44,
+            height: MobileStyle.chipHeight(context),
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -444,13 +487,14 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
         final history = controller.history;
         final recentReads =
             widget.readingProgressController?.recent.take(5).toList() ??
-                const <ReadingProgress>[];
+            const <ReadingProgress>[];
         final clipboardId = _detectedClipboardId;
 
         if (clipboardId == null && recentReads.isEmpty && history.isEmpty) {
           return const MobileStatusView(
             icon: Icons.travel_explore,
-            message: '输入关键词开始搜索，或输入 JM 号直接打开',
+            message: '搜索作品',
+            subtitle: '输入关键词，或用 JM 号直接打开作品',
           );
         }
 
@@ -459,13 +503,17 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
           padding: const EdgeInsets.all(16),
           children: [
             if (clipboardId != null) ...[
-              Card.filled(
+              Card(
                 color: scheme.primaryContainer,
                 child: ListTile(
-                  leading: Icon(
-                    Icons.content_paste_go,
-                    color: scheme.onPrimaryContainer,
-                  ),
+                  leading:
+                      MediaQuery.sizeOf(context).width < 370 ||
+                          MediaQuery.textScalerOf(context).scale(14) > 18
+                      ? null
+                      : Icon(
+                          Icons.content_paste_go,
+                          color: scheme.onPrimaryContainer,
+                        ),
                   title: Text(
                     '检测到剪贴板 JM$clipboardId',
                     style: textTheme.titleSmall?.copyWith(
@@ -473,7 +521,7 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
                     ),
                   ),
                   subtitle: Text(
-                    '点击直接打开本子详情',
+                    '打开作品详情',
                     style: textTheme.bodySmall?.copyWith(
                       color: scheme.onPrimaryContainer.withValues(alpha: 0.8),
                     ),
@@ -513,74 +561,49 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
               const SizedBox(height: 16),
             ],
             if (recentReads.isNotEmpty) ...[
-              Text('继续阅读', style: textTheme.titleSmall),
-              const SizedBox(height: 8),
-              SizedBox(
-                height: 196,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: recentReads.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 10),
-                  itemBuilder: (context, index) {
-                    final entry = recentReads[index];
-                    return SizedBox(
-                      width: 112,
-                      child: Card.filled(
-                        child: InkWell(
-                          onTap: () => _resumeProgress(entry),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Expanded(
-                                child: JmNetworkImage(
-                                  url: entry.coverUrl,
-                                  fit: BoxFit.cover,
-                                  placeholderIcon: Icons.menu_book_outlined,
-                                  semanticLabel: entry.title,
-                                ),
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      entry.title.isEmpty
-                                          ? 'JM${entry.albumId}'
-                                          : entry.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: textTheme.bodySmall?.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      entry.summaryLabel,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: textTheme.labelSmall?.copyWith(
-                                        color: scheme.primary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
+              Text('继续阅读', style: textTheme.titleMedium),
+              const SizedBox(height: 12),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final cardWidth =
+                      constraints.maxWidth *
+                      (recentReads.length == 1 ? 1 : .91);
+                  final scale = MediaQuery.textScalerOf(context);
+                  final height =
+                      90 + 2.6 * scale.scale(16) + 1.5 * scale.scale(12);
+                  return SizedBox(
+                    height: height,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: recentReads.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 12),
+                      itemBuilder: (context, index) {
+                        final entry = recentReads[index];
+                        return SizedBox(
+                          width: cardWidth.clamp(0, 420).toDouble(),
+                          child: _ResumeCard(
+                            entry: entry,
+                            onTap: () => _resumeProgress(entry),
                           ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
+                        );
+                      },
+                    ),
+                  );
+                },
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 20),
             ],
             if (history.isNotEmpty) ...[
               Row(
                 children: [
-                  Text('搜索记录', style: textTheme.titleSmall),
-                  const Spacer(),
+                  Expanded(
+                    child: Text(
+                      '搜索记录',
+                      style: textTheme.titleMedium,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                   TextButton(
                     onPressed: _openHistorySheet,
                     child: const Text('查看全部'),
@@ -608,7 +631,7 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
           ],
         );
       case SearchStatus.loading:
-        return const Center(child: CircularProgressIndicator());
+        return const MobileAlbumSkeleton();
       case SearchStatus.failed:
         return MobileStatusView(
           icon: Icons.error_outline,
@@ -655,6 +678,105 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
           ),
         );
     }
+  }
+}
+
+class _ResumeCard extends StatelessWidget {
+  const _ResumeCard({required this.entry, required this.onTap});
+  final ReadingProgress entry;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final fraction = entry.totalPages > 0
+        ? ((entry.pageIndex + 1) / entry.totalPages).clamp(0.0, 1.0)
+        : null;
+    return Card(
+      child: Ink(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [scheme.primaryContainer, scheme.surfaceContainerLow],
+            stops: const [0, .9],
+          ),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                Flexible(
+                  flex: 3,
+                  child: AspectRatio(
+                    aspectRatio: .75,
+                    child: JmNetworkImage(
+                      url: entry.coverUrl,
+                      fit: BoxFit.cover,
+                      borderRadius: MobileStyle.cover,
+                      placeholderIcon: Icons.menu_book_rounded,
+                      semanticLabel: entry.title,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  flex: 6,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        entry.title.isEmpty
+                            ? 'JM${entry.albumId}'
+                            : entry.title,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          height: 1.3,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        entry.summaryLabel,
+                        style: theme.textTheme.bodySmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: fraction == null
+                                ? const SizedBox.shrink()
+                                : LinearProgressIndicator(
+                                    value: fraction,
+                                    minHeight: 5,
+                                    semanticsLabel: '本章进度',
+                                  ),
+                          ),
+                          const SizedBox(width: 10),
+                          CircleAvatar(
+                            radius: 15,
+                            backgroundColor: scheme.primary,
+                            child: Icon(
+                              Icons.arrow_forward_rounded,
+                              size: 18,
+                              color: scheme.onPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
