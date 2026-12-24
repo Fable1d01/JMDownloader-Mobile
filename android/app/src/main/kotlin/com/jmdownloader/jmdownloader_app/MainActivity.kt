@@ -65,8 +65,15 @@ class MainActivity : FlutterActivity() {
                         putExtra(DownloadForegroundService.EXTRA_TITLE, title)
                         putExtra(DownloadForegroundService.EXTRA_PHASE, phase)
                     }
-                    ContextCompat.startForegroundService(this, intent)
-                    result.success(null)
+                    try {
+                        DownloadForegroundService.requestUpdate(this, intent)
+                        result.success(null)
+                    } catch (e: IllegalStateException) {
+                        // Includes Android 12's ForegroundServiceStartNotAllowedException.
+                        result.error("foreground_start_restricted", e.message, null)
+                    } catch (e: SecurityException) {
+                        result.error("foreground_permission_denied", e.message, null)
+                    }
                 }
                 "notifyTaskFinished" -> {
                     val title = call.argument<String>("title") ?: ""
@@ -81,10 +88,7 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "stopForeground" -> {
-                    val intent = Intent(this, DownloadForegroundService::class.java).apply {
-                        action = DownloadForegroundService.ACTION_STOP
-                    }
-                    startService(intent)
+                    DownloadForegroundService.requestStop(this)
                     result.success(null)
                 }
                 "scanFile" -> {

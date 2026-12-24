@@ -66,7 +66,7 @@ class ReadingProgress {
     return ReadingProgress(
       albumId: albumId,
       title: title,
-      coverUrl: coverUrl,
+      coverUrl: coverUrl.trim().isNotEmpty ? coverUrl : (previous?.coverUrl ?? ''),
       outputDir: outputDir,
       outputEntries: outputEntries,
       imageFormat: imageFormat,

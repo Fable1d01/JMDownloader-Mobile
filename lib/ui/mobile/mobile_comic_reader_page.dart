@@ -91,6 +91,7 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
   late int _currentPage = _clampInitialPage();
   bool _showOverlay = true;
   bool _isZoomed = false;
+  bool _acceptReaderTaps = true;
   bool _userScrolling = false;
   bool _pendingScroll = false;
   TapDownDetails? _doubleTapDetails;
@@ -399,7 +400,21 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
     _verticalTransformController.value = matrix;
   }
 
+  @override
+  void deactivate() {
+    // The double-tap recognizer may release a pending single tap on teardown.
+    _acceptReaderTaps = false;
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _acceptReaderTaps = true;
+  }
+
   void _handleTapUp(TapUpDetails details, double viewportWidth) {
+    if (!_acceptReaderTaps) return;
     if (_isZoomed || !_tapToTurn) {
       _toggleOverlay();
       return;
@@ -428,6 +443,7 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
     _pageController?.dispose();
     _pageController = PageController(initialPage: target);
     setState(() {
+      _isZoomed = false;
       _chapterIndex = index;
       _currentPage = target + 1;
       _sliderDragValue = null;
@@ -867,21 +883,42 @@ class _MobileComicReaderPageState extends State<MobileComicReaderPage> {
     return PageView.builder(
       key: ValueKey('paged-$_chapterIndex'),
       controller: _pageController,
+      physics: _isZoomed ? const NeverScrollableScrollPhysics() : null,
       itemCount: images.length,
       onPageChanged: (index) {
-        setState(() => _currentPage = index + 1);
+        setState(() {
+          _currentPage = index + 1;
+          _isZoomed = false;
+        });
         _recordProgress();
         _precacheAround();
       },
       itemBuilder: (context, index) {
-        return _PagedZoomImage(file: images[index], cacheWidth: targetWidth);
+        return _PagedZoomImage(
+          file: images[index],
+          cacheWidth: targetWidth,
+          active: index == _currentPage - 1,
+          onZoom: (zoomed) {
+            if (mounted && index == _currentPage - 1 && zoomed != _isZoomed) {
+              setState(() => _isZoomed = zoomed);
+            }
+          },
+        );
       },
     );
   }
 }
 
 class _PagedZoomImage extends StatefulWidget {
-  const _PagedZoomImage({required this.file, required this.cacheWidth});
+  const _PagedZoomImage({
+    required this.file,
+    required this.cacheWidth,
+    required this.active,
+    required this.onZoom,
+  });
+
+  final bool active;
+  final ValueChanged<bool> onZoom;
 
   final File file;
   final int cacheWidth;
@@ -895,7 +932,31 @@ class _PagedZoomImageState extends State<_PagedZoomImage> {
   TapDownDetails? _doubleTapDetails;
 
   @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_syncZoom);
+  }
+
+  bool _zoomed = false;
+
+  void _syncZoom() {
+    final zoomed = _controller.value.getMaxScaleOnAxis() > 1.02;
+    if (zoomed == _zoomed) return;
+    _zoomed = zoomed;
+    if (widget.active) widget.onZoom(zoomed);
+  }
+
+  @override
+  void didUpdateWidget(_PagedZoomImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active && !widget.active) {
+      _controller.value = Matrix4.identity();
+    }
+  }
+
+  @override
   void dispose() {
+    _controller.removeListener(_syncZoom);
     _controller.dispose();
     super.dispose();
   }

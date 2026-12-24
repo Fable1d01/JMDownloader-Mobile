@@ -57,8 +57,8 @@ class JmDirectException implements Exception {
   String toString() => 'JmDirectException($code/$statusCode): $message';
 }
 
-/// 纯 Dart 实现的禁漫移动端 API 客户端（M0 最小验证版：域名更新、会话初始化、
-/// 本子详情、章节详情、scramble_id 获取、图片下载与反混淆）。
+/// 纯 Dart 实现的禁漫移动端 API 客户端（域名更新、会话初始化、
+/// 本子详情、章节详情、搜索、登录收藏、图片下载与反混淆）。
 class JmMobileClient {
   JmMobileClient({
     Dio? dio,
@@ -144,26 +144,10 @@ class JmMobileClient {
   };
   List<String> get authCookieSnapshot => _jar.authSnapshot();
 
-  /// 构建图片/封面请求所需的 HTTP 请求头，并附带当前会话 Cookie。
-  Map<String, String> imageRequestHeaders([String? url]) {
-    final base = JmConstants.imageHeaders(_apiDomains.first);
-    final merged = <String, String>{...cookies};
-    if (url != null && url.trim().isNotEmpty) {
-      final uri = Uri.tryParse(url.trim());
-      if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
-        for (final cookie in _jar.forRequest(uri)) {
-          merged[cookie.name] = cookie.value;
-        }
-      }
-    }
-    if (merged.isEmpty) {
-      return base;
-    }
-    return <String, String>{
-      ...base,
-      'Cookie': merged.entries.map((e) => '${e.key}=${e.value}').join('; '),
-    };
-  }
+  /// Public covers may redirect. Never attach API cookies to the image loader,
+  /// even for an initially same-origin or user-supplied URL.
+  Map<String, String> imageRequestHeaders([String? url]) =>
+      JmConstants.imageHeaders(_apiDomains.first);
 
   /// 恢复已持久化的会话 Cookie（例如重启后恢复登录态）。
   bool restoreAuthCookies(String origin, List<String> saved) {
@@ -257,6 +241,15 @@ class JmMobileClient {
     }
   }
 
+  static String formatAlbumDate(Object? value) {
+    final raw = value?.toString().trim() ?? '';
+    final seconds = int.tryParse(raw);
+    if (seconds == null) return raw;
+    if (seconds <= 0 || seconds > 253402300799) return '';
+    final date = DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true).toLocal();
+    return "${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}";
+  }
+
   Future<AlbumDetail> getAlbumDetail(String rawAlbumId, {CancelToken? cancelToken}) async {
     await _ready(cancelToken);
     final albumId = _normalizeId(rawAlbumId);
@@ -294,12 +287,13 @@ class JmMobileClient {
       for (var i = 0; i < rawSeries.length; i++) {
         final item = rawSeries[i];
         if (item is Map<String, Object?>) {
+          final chapterTitle = item['name']?.toString().trim() ?? '';
           episodes.add(
             AlbumEpisode(
               photoId: item['id']?.toString() ?? '',
               sortOrder:
                   int.tryParse(item['sort']?.toString() ?? '') ?? (i + 1),
-              title: item['name']?.toString().trim() ?? '第 ${i + 1} 话',
+              title: chapterTitle.isEmpty ? '第 ${i + 1} 话' : chapterTitle,
             ),
           );
         }
@@ -323,9 +317,10 @@ class JmMobileClient {
       authors: authors,
       tags: tags,
       description: description,
-      pubDate: decoded['addtime']?.toString() ?? '',
+      pubDate: formatAlbumDate(decoded['addtime']),
       updateDate: '',
-      pageCount: images.length,
+      // The API's image list is chapter-scoped, not a multi-chapter total.
+      pageCount: episodes.length == 1 ? images.length : 0,
       episodes: episodes,
     );
   }

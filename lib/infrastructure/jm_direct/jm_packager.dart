@@ -399,7 +399,7 @@ abstract final class JmPackager {
             writer.writeAscii('\nendstream\n');
             writer.endObject();
           } else {
-            final decoded = img.decodeImage(rawBytes);
+            final decoded = img.decodeImage(rawBytes, frame: 0);
             if (decoded == null) {
               throw JmDirectException(
                 '无法解码图片：$path',
@@ -509,7 +509,10 @@ abstract final class JmPackager {
       img.compositeImage(canvas, decoded);
       return canvas.toUint8List();
     }
-    if (decoded.numChannels == 3 && decoded.format == img.Format.uint8) {
+    // An indexed GIF reports its palette's channels, not its byte stride.
+    if (!decoded.hasPalette &&
+        decoded.numChannels == 3 &&
+        decoded.format == img.Format.uint8) {
       return decoded.toUint8List();
     }
     return decoded

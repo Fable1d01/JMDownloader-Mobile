@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jmdownloader_app/features/album_detail/models.dart';
@@ -5,6 +6,30 @@ import 'package:jmdownloader_app/infrastructure/jm_direct/android_foreground_bri
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('an idle queue cannot restart the service after permission returns', () async {
+    const channel = MethodChannel('fixture/foreground');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final permission = Completer<bool>();
+    final started = Completer<void>();
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'requestNotificationPermission') {
+        started.complete();
+        return permission.future;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final bridge = AndroidForegroundServiceBridge(channel: channel);
+    final reporting = bridge.onProgress(activeCount:1, downloaded:0,total:1,currentTitle:'fixture');
+    await started.future;
+    await bridge.onIdle();
+    permission.complete(true);
+    await reporting;
+    expect(calls, ['requestNotificationPermission','stopForeground']);
+  });
 
   test('AndroidForegroundServiceBridge forwards progress, finish, scanFile, and idle calls',
       () async {

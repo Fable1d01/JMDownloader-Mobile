@@ -24,6 +24,7 @@ class _Client extends JmMobileClient {
   var sameTitles = false, failSecond = false;
   String prefix = '';
   var pages = 1, active = 0, peak = 0;
+  bool firstPageGif = false;
   final empty = <String>{};
   final hits = <String, int>{};
   final details = <String>[];
@@ -81,7 +82,9 @@ class _Client extends JmMobileClient {
         throw const FileSystemException('interrupted');
       }
       return JmImageDecoder.decodePage(
-        img.encodePng(img.Image(width: int.parse(id) - 80, height: 18)),
+        firstPageGif && name == '${prefix}1.png'
+            ? img.encodeGif(img.Image(width: 2, height: 2))
+            : img.encodePng(img.Image(width: int.parse(id) - 80, height: 18)),
         filename: name, aid: int.parse(id), scrambleId: photo.scrambleId,
         outputFormat: outputFormat,
       );
@@ -460,6 +463,27 @@ void main() {
       expect(fresh.downloadRoot, newRoot.path);
     },
   );
+  for (final format in ['jpg', 'png', 'webp']) {
+    test('retry reuses a valid GIF checkpoint under $format preference', () async {
+      final prefs = await settings.loadSettings();
+      await settings.saveSettings(prefs.copyWith(imageFormat: format));
+      client
+        ..firstPageGif = true
+        ..pages = 2
+        ..failSecond = true;
+      final first = await run(['101']);
+      expect(first.status, 'failed');
+      client.failSecond = false;
+      await engine.retryDownload(first.taskId);
+      await engine.waitForIdle();
+      final retried = await engine.getDownload(first.taskId);
+      expect(retried.status, 'completed');
+      expect(client.hits['101/1.png'], 1);
+      final files = (await scan(retried)).chapters.single.imageFiles;
+      expect(p.basename(files.first.path), '00001.gif');
+    });
+  }
+
   test('a running job matches a directory alias but not another directory', () async {
     await downloads.create();
     final alias = Link(p.join(temp.path, 'alias'));

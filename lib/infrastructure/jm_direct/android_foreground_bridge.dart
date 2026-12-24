@@ -14,6 +14,7 @@ class AndroidForegroundServiceBridge implements JmForegroundServiceBridge {
 
   final MethodChannel _channel;
   bool _permissionRequested = false;
+  int _progressGeneration = 0;
 
   @override
   Future<void> onProgress({
@@ -23,10 +24,12 @@ class AndroidForegroundServiceBridge implements JmForegroundServiceBridge {
     required String currentTitle,
     String phase = 'downloading',
   }) async {
+    final generation = ++_progressGeneration;
     if (!_permissionRequested) {
       _permissionRequested = true;
       await _safeInvoke<Object?>('requestNotificationPermission');
     }
+    if (generation != _progressGeneration) return;
     final args = <String, Object?>{
       'activeCount': activeCount,
       'downloaded': downloaded,
@@ -60,6 +63,7 @@ class AndroidForegroundServiceBridge implements JmForegroundServiceBridge {
 
   @override
   Future<void> onIdle() async {
+    ++_progressGeneration;
     await _safeInvoke<void>('stopForeground');
   }
 

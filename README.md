@@ -2,7 +2,7 @@
 
 基于 **Flutter（Material 3）** 与 **纯 Dart 直连客户端** 构建的 Android 漫画搜索、下载与离线阅读应用。无需部署额外后端服务，在手机与平板上即可完成检索、收藏同步、并发下载/打包及本地阅读。
 
-**最新版本**：`1.0.8` · **包名**：`com.jmdownloader.app` · **系统要求**：Android 7.0+（API 24–35）
+**最新版本**：`1.0.9` · **包名**：`com.jmdownloader.app` · **系统要求**：Android 7.0+（API 24–35）
 
 👉 **[前往 GitHub Releases 下载最新 APK](https://github.com/Fable1d01/JMDownloader-Mobile/releases/latest)**
 
@@ -41,7 +41,7 @@
 
 ### 首次安装
 
-1. 前往 [GitHub Releases](https://github.com/Fable1d01/JMDownloader-Mobile/releases/latest) 下载正式版通用安装包（如 `JMDownloader-Mobile-1.0.8.apk`）。
+1. 前往 [GitHub Releases](https://github.com/Fable1d01/JMDownloader-Mobile/releases/latest) 下载正式版通用安装包（如 `JMDownloader-Mobile-1.0.9.apk`）。
 2. 在 Android 设备上打开 APK 完成安装。
 
 > [!TIP]
@@ -205,8 +205,8 @@ keytool -genkeypair -v \
 
 应用内更新模块会对安装包执行严格校验，发布新版本时请遵循以下要求：
 
-- **版本递增**：使用递增的三段式版本号（`versionName`，如 `1.0.8`）与递增的 Android `versionCode`，并沿用原正式签名。
-- **标签与附件命名**：例如标签 `v1.0.8` 对应通用 APK 附件 `JMDownloader-Mobile-1.0.8.apk`（需上传为正式 Release 附件并设为 **Latest**）。
+- **版本递增**：使用递增的三段式版本号（`versionName`，如 `1.0.9`）与递增的 Android `versionCode`，并沿用原正式签名。
+- **标签与附件命名**：例如标签 `v1.0.9` 对应通用 APK 附件 `JMDownloader-Mobile-1.0.9.apk`（需上传为正式 Release 附件并设为 **Latest**）。
 - **完整性校验**：客户端依赖 GitHub 提供的 SHA-256 摘要，会拒绝缺失校验信息、包名不符、签名不一致或版本未递增的安装包。
 
 ---

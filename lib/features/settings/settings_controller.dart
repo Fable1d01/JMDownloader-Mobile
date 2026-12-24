@@ -56,6 +56,7 @@ class SettingsController extends ChangeNotifier {
     String? imageFormat,
     bool? defaultMerge,
   }) async {
+    if (status != SettingsStatus.loaded) return false;
     saving = true;
     errorMessage = '';
     notifyListeners();

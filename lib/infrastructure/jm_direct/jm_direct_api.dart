@@ -10,63 +10,8 @@ import '../../features/settings/settings_controller.dart';
 import 'jm_direct_store.dart';
 import 'jm_mobile_client.dart';
 
-/// 直连模式下的下载引擎抽象，将在 M3 由本地并发引擎 + 前台服务实现。
+/// 直连模式下的本地下载引擎抽象。
 abstract class JmDownloadBackend implements DownloadApi {}
-
-/// M1 阶段的占位下载后端：列表与清空返回空，发起任务给出明确提示。
-class StubDownloadBackend implements JmDownloadBackend {
-  const StubDownloadBackend();
-
-  @override
-  Future<DownloadTask> createDownload(
-    String albumId,
-    List<String> photoIds, {
-    String output = 'images',
-    bool? merge,
-  }) async {
-    throw const JmDirectException(
-      '移动端下载引擎将在 M3 接入',
-      code: 'download_not_ready',
-      retryable: false,
-    );
-  }
-
-  @override
-  Future<DownloadTask> getDownload(String taskId) async {
-    throw const JmDirectException(
-      '移动端下载引擎将在 M3 接入',
-      code: 'download_not_ready',
-      retryable: false,
-    );
-  }
-
-  @override
-  Future<List<DownloadTask>> listDownloads() async => const <DownloadTask>[];
-
-  @override
-  Future<DownloadTask> cancelDownload(String taskId) async {
-    throw const JmDirectException(
-      '移动端下载引擎将在 M3 接入',
-      code: 'download_not_ready',
-      retryable: false,
-    );
-  }
-
-  @override
-  Future<DownloadTask> retryDownload(String taskId) async {
-    throw const JmDirectException(
-      '移动端下载引擎将在 M3 接入',
-      code: 'download_not_ready',
-      retryable: false,
-    );
-  }
-
-  @override
-  Future<void> deleteDownload(String taskId) async {}
-
-  @override
-  Future<List<String>> clearHistory() async => const <String>[];
-}
 
 /// 纯 Dart 直连适配器：同时实现全部 5 个核心业务 API 接口，
 /// 与桌面端共享全部 Controller 与数据模型。
@@ -74,11 +19,11 @@ class JmDirectApi
     implements AlbumApi, AuthApi, DownloadApi, SearchApi, SettingsApi {
   JmDirectApi({
     required JmMobileClient client,
+    required JmDownloadBackend downloadBackend,
     JmDirectStore? store,
-    JmDownloadBackend? downloadBackend,
   })  : _client = client,
         _store = store ?? MemoryDirectStore(),
-        _downloadBackend = downloadBackend ?? const StubDownloadBackend();
+        _downloadBackend = downloadBackend;
 
   final JmMobileClient _client;
   final JmDirectStore _store;

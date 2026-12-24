@@ -22,6 +22,7 @@ class MobileProfilePage extends StatefulWidget {
     required this.preferencesController,
     required this.onGoToLogin,
     this.isActive = true,
+    this.defaultRoot = '',
   });
 
   final FavoritesController favoritesController;
@@ -29,6 +30,7 @@ class MobileProfilePage extends StatefulWidget {
   final MobilePreferencesController preferencesController;
   final VoidCallback onGoToLogin;
   final bool isActive;
+  final String defaultRoot;
 
   @override
   State<MobileProfilePage> createState() => _MobileProfilePageState();
@@ -110,6 +112,13 @@ class _MobileProfilePageState extends State<MobileProfilePage> {
   }
 
   void _maybeLoadOrSync() {
+    if (widget.isActive && !widget.favoritesController.authLoaded) {
+      Future<void>.microtask(() async {
+        if (mounted && widget.isActive) {
+          await widget.favoritesController.loadAuthStatus(withFavorites: false);
+        }
+      });
+    }
     if (widget.settingsController.status == SettingsStatus.idle) {
       if (widget.isActive) {
         Future<void>.microtask(() {
@@ -328,7 +337,9 @@ class _MobileProfilePageState extends State<MobileProfilePage> {
                         auth.loggedIn ? Icons.person : Icons.person_outline,
                       ),
                     ),
-                    title: Text(auth.loggedIn ? auth.username : '未登录'),
+                    title: Text(!widget.favoritesController.authLoaded
+                        ? '正在读取账号…'
+                        : auth.loggedIn ? auth.username : '未登录'),
                     subtitle: Text(
                       widget.favoritesController.logoutError.isNotEmpty
                           ? widget.favoritesController.logoutError
@@ -347,7 +358,7 @@ class _MobileProfilePageState extends State<MobileProfilePage> {
                             child: const Text('退出登录'),
                           )
                         : FilledButton.tonal(
-                            onPressed: widget.onGoToLogin,
+                            onPressed: widget.favoritesController.authLoaded ? widget.onGoToLogin : null,
                             child: const Text('去登录'),
                           ),
                   ),
@@ -381,13 +392,20 @@ class _MobileProfilePageState extends State<MobileProfilePage> {
                       padding: EdgeInsets.all(24),
                       child: Center(child: CircularProgressIndicator()),
                     )
+                  else if (settingsCtrl.status == SettingsStatus.failed)
+                    ListTile(
+                      leading: const Icon(Icons.error_outline),
+                      title: const Text('下载设置读取失败'),
+                      subtitle: Text(settingsCtrl.errorMessage),
+                      trailing: TextButton(onPressed: settingsCtrl.load, child: const Text('重试')),
+                    )
                   else ...[
                     ListTile(
                       leading: const Icon(Icons.folder_outlined),
                       title: const Text('保存位置'),
                       subtitle: Text(
                         _downloadDir.isEmpty
-                            ? '应用默认目录（Download/JMDownloader）'
+                            ? (widget.defaultRoot.isEmpty ? '应用默认目录' : widget.defaultRoot)
                             : _downloadDir,
                       ),
                       trailing: const Icon(Icons.edit_outlined),
@@ -544,7 +562,7 @@ class _MobileProfilePageState extends State<MobileProfilePage> {
                   ),
                   SwitchListTile(
                     title: const Text('系统动态取色'),
-                    subtitle: const Text('Android 12 及以上可跟随壁纸取色，关闭后使用图标蓝'),
+                    subtitle: const Text('Android 12 及以上可跟随壁纸取色'),
                     value: prefs.useDynamicColor,
                     onChanged: prefs.setUseDynamicColor,
                   ),

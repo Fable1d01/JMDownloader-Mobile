@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:async';
+import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:jmdownloader_app/ui/mobile/mobile_comic_reader_page.dart';
 import 'package:flutter/material.dart';
@@ -40,7 +42,60 @@ class _FakeAlbumApi implements AlbumApi {
   }
 }
 
+class _DelayedSearch extends FakeSearchApi {
+  final responses = <SearchType, Completer<SearchResultPage>>{};
+  @override
+  Future<SearchResultPage> search(String query, {int page = 1, SearchType type = SearchType.site}) =>
+      (responses[type] = Completer<SearchResultPage>()).future;
+}
+
 void main() {
+  testWidgets('switching type replaces a pending search; stale results are ignored', (tester) async {
+    final api = _DelayedSearch();
+    final controller = SearchResultsController(api: api);
+    await tester.pumpWidget(MaterialApp(home: MobileDiscoverPage(
+      controller: controller, onOpenAlbum: (_, {heroTag}) {},
+    )));
+    await tester.enterText(find.byType(SearchBar), 'fixture');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ChoiceChip, '作者'));
+    await tester.pump();
+    expect(api.responses.keys, containsAll([SearchType.site, SearchType.author]));
+    SearchResultPage response(String title) => SearchResultPage(
+      query: 'fixture', page: 1, total: 1, pageCount: 1,
+      results: [SearchResultItem(albumId:'1', title:title, coverUrl:'', tags:const [])],
+    );
+    api.responses[SearchType.author]!.complete(response('author result'));
+    await tester.pump();
+    api.responses[SearchType.site]!.complete(response('stale result'));
+    await tester.pumpAndSettle();
+    expect(find.text('author result'), findsOneWidget);
+    expect(find.text('stale result'), findsNothing);
+  });
+
+  testWidgets('disabling clipboard detection dismisses the visible banner immediately', (tester) async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return {'text':'JM123456'};
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final prefs = MobilePreferencesController();
+    await tester.pumpWidget(MaterialApp(home: MobileDiscoverPage(
+      controller: SearchResultsController(api: FakeSearchApi()),
+      preferences: prefs, onOpenAlbum: (_, {heroTag}) {},
+    )));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('检测到剪贴板'), findsOneWidget);
+    prefs.setClipboardDetectEnabled(false);
+    await tester.pump();
+    expect(find.textContaining('检测到剪贴板'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await prefs.flush();
+    prefs.dispose();
+  });
+
   testWidgets('history lookups expose clear without typing or clearing history',
       (tester) async {
     final controller = SearchResultsController(api: FakeSearchApi());

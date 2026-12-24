@@ -53,6 +53,7 @@ void main() {
       final store = JsonFileReadingProgressStore(directory: dir);
       final original = ReadingProgress.tryFromJson({
         'album_id': '123',
+        'cover_url': 'https://example.test/cover.png',
         'output_dir': dir.path,
         'chapter_index': 1,
         'chapter_title': 'Same',
@@ -81,6 +82,7 @@ void main() {
       await controller.flush();
       final restored = (await store.load()).single;
       expect(restored.chapterId, '102');
+      expect(restored.coverUrl, 'https://example.test/cover.png');
       expect(restored.pageFor('101'), 7);
       expect(restored.pageFor('102'), 1);
       expect(restored.pageFor('100'), isNull);
@@ -163,7 +165,7 @@ void main() {
     expect(restored.summaryLabel, '第二话 · 15/40');
   });
 
-  test('JmMobileClient.imageRequestHeaders includes image headers and session Cookie',
+  test('JmMobileClient.public covers never receive API cookies, even before redirects',
       () {
     final client = JmMobileClient(
       dio: Dio(),
@@ -182,7 +184,43 @@ void main() {
     final authedHeaders = client.imageRequestHeaders(
       'https://cdn.example/media/albums/100_3x4.jpg',
     );
-    expect(authedHeaders['Cookie'], contains('AVS=secret123'));
+    expect(authedHeaders, isNot(contains('Cookie')));
+    for (final target in <String?>[client.authOrigin, '${client.authOrigin}:8443/path', null, 'file:///local']) {
+      expect(client.imageRequestHeaders(target), isNot(contains('Cookie')));
+    }
+    expect(client.cookies['AVS'], 'secret123');
+  });
+
+  testWidgets('zooming a paged image disables page swipes and edge taps', (tester) async {
+    tester.view.physicalSize = const Size(400, 880);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final dir = Directory.systemTemp.createTempSync('jm-zoom-fixture-');
+    addTearDown(() => dir.deleteSync(recursive:true));
+    final file = File('${dir.path}/image.png')..writeAsBytesSync(img.encodePng(img.Image(width:200,height:200)));
+    final prefs = MobilePreferencesController()..setReaderMode(ReaderMode.paged);
+    final progress = ReadingProgressController();
+    await tester.pumpWidget(MaterialApp(home:MobileComicReaderPage(
+      title:'fixture', albumId:'1', outputDir:dir.path, preferencesController:prefs,
+      progressController:progress, chapters:[LocalComicChapter(title:'chapter',photoId:'2',imageFiles:[file,file])],
+    )));
+    await tester.pumpAndSettle();
+    final viewer = tester.widget<InteractiveViewer>(find.byType(InteractiveViewer).first);
+    viewer.transformationController!.value = Matrix4.diagonal3Values(2,2,1);
+    await tester.pump();
+    expect(tester.widget<PageView>(find.byType(PageView)).physics, isA<NeverScrollableScrollPhysics>());
+    await tester.tapAt(const Offset(395,420));
+    await tester.pump(const Duration(milliseconds:350));
+    await tester.pumpAndSettle();
+    expect(progress.progressForAlbum('1')!.pageIndex,0);
+    viewer.transformationController!.value = Matrix4.identity();
+    await tester.pump();
+    expect(tester.widget<PageView>(find.byType(PageView)).physics, isNot(isA<NeverScrollableScrollPhysics>()));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds:1));
+    progress.dispose();
+    await prefs.flush();
+    prefs.dispose();
   });
 
   testWidgets(

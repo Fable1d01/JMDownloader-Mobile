@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import androidx.core.content.ContextCompat
 import androidx.core.app.NotificationCompat
 
 class DownloadForegroundService : Service() {
@@ -18,16 +19,6 @@ class DownloadForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureChannels(this)
         when (intent?.action) {
-            ACTION_STOP -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                } else {
-                    @Suppress("DEPRECATION")
-                    stopForeground(true)
-                }
-                stopSelf()
-                return START_NOT_STICKY
-            }
             ACTION_UPDATE_PROGRESS -> {
                 val activeCount = intent.getIntExtra(EXTRA_ACTIVE_COUNT, 1)
                 val downloaded = intent.getIntExtra(EXTRA_DOWNLOADED, 0)
@@ -82,26 +73,61 @@ class DownloadForegroundService : Service() {
                 }
 
                 val notification = builder.build()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(
-                        PROGRESS_NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-                    )
-                } else {
-                    startForeground(PROGRESS_NOTIFICATION_ID, notification)
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(
+                            PROGRESS_NOTIFICATION_ID,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                        )
+                    } else {
+                        startForeground(PROGRESS_NOTIFICATION_ID, notification)
+                    }
+                } catch (_: IllegalStateException) {
+                    stopSelf()
+                } catch (_: SecurityException) {
+                    stopSelf()
+                } finally {
+                    awaitingPromotion = false
+                    if (stopAfterPromotion) {
+                        stopAfterPromotion = false
+                        stopSelf()
+                    }
                 }
             }
         }
         return START_NOT_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelf()
+    }
+
     companion object {
+        // MethodChannel and Service callbacks both run on the main thread.
+        // A stop arriving before the first promotion must not cancel a pending
+        // startForegroundService before it has called startForeground.
+        private var awaitingPromotion = false
+        private var stopAfterPromotion = false
+
+        fun requestUpdate(context: Context, intent: Intent) {
+            ContextCompat.startForegroundService(context, intent)
+            awaitingPromotion = true
+            stopAfterPromotion = false
+        }
+
+        fun requestStop(context: Context) {
+            if (awaitingPromotion) {
+                stopAfterPromotion = true
+            } else {
+                context.stopService(Intent(context, DownloadForegroundService::class.java))
+            }
+        }
+
         const val CHANNEL_PROGRESS = "jm_download_progress"
         const val CHANNEL_RESULT = "jm_download_result"
         const val PROGRESS_NOTIFICATION_ID = 1001
         const val ACTION_UPDATE_PROGRESS = "com.jmdownloader.action.UPDATE_PROGRESS"
-        const val ACTION_STOP = "com.jmdownloader.action.STOP"
 
         const val EXTRA_ACTIVE_COUNT = "activeCount"
         const val EXTRA_DOWNLOADED = "downloaded"

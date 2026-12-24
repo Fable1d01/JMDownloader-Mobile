@@ -74,7 +74,8 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
 
   Future<void> _refreshLocal({bool force = false}) async {
     final albumId = widget.controller.album?.albumId ?? '';
-    final root = widget.settingsController?.settings?.downloadDir ?? '';
+    final chosenRoot = widget.settingsController?.settings?.downloadDir.trim() ?? '';
+    final root = chosenRoot.isEmpty ? (widget.library?.defaultRoot ?? '') : chosenRoot;
     final completed = widget.downloadController.historyTasks
         .where(
           (task) =>
@@ -237,8 +238,8 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
       context: context,
       isScrollControlled: true,
       builder: (_) => _DownloadOptionsSheet(
-        initialFormat: widget.initialOutputFormat,
-        initialMerge: widget.initialMerge,
+        initialFormat: widget.settingsController?.settings?.defaultOutputFormat ?? widget.initialOutputFormat,
+        initialMerge: widget.settingsController?.settings?.defaultMerge ?? widget.initialMerge,
         allowSaveDefault: widget.settingsController != null,
         selectedCount: photoIds.length,
       ),
@@ -718,7 +719,9 @@ class _MobileAlbumDetailPageState extends State<MobileAlbumDetailPage> {
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                'JM${album.albumId} · 共 ${album.pageCount} 页',
+                                album.pageCount > 0
+                                    ? 'JM${album.albumId} · 共 ${album.pageCount} 页'
+                                    : 'JM${album.albumId} · ${album.episodes.length} 章',
                                 style: textTheme.bodySmall?.copyWith(
                                   color: scheme.onSurfaceVariant,
                                 ),

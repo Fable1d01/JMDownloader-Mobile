@@ -2,10 +2,16 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:jmdownloader_app/features/settings/settings_controller.dart';
 import 'package:jmdownloader_app/infrastructure/jm_direct/jm_crypto.dart';
 import 'package:jmdownloader_app/infrastructure/jm_direct/jm_direct_api.dart';
 import 'package:jmdownloader_app/infrastructure/jm_direct/jm_direct_store.dart';
 import 'package:jmdownloader_app/infrastructure/jm_direct/jm_mobile_client.dart';
+
+import '../support/fake_download_api.dart';
+
+class _TestDownloadBackend extends FakeDownloadApi
+    implements JmDownloadBackend {}
 
 class _ClearFailureStore extends JsonFileDirectStore {
   _ClearFailureStore(Directory dir) : super(directory: dir);
@@ -19,6 +25,46 @@ class _ClearFailureStore extends JsonFileDirectStore {
 }
 
 void main() {
+  test('file settings fail closed and can be retried without losing edits', () async {
+    final temp = await Directory.systemTemp.createTemp('settings-retry-');
+    addTearDown(() => temp.delete(recursive: true));
+    final store = JsonFileDirectStore(directory: temp, defaultDownloadDir: 'first-run');
+    final api = JmDirectApi(
+      client: JmMobileClient(autoUpdateDomains: false),
+      store: store,
+      downloadBackend: _TestDownloadBackend(),
+    );
+    addTearDown(api.close);
+    final controller = SettingsController(api: api);
+    addTearDown(controller.dispose);
+    final file = File('${temp.path}/settings.json');
+    await controller.load();
+    expect(controller.settings!.downloadDir, 'first-run');
+    expect(await file.exists(), isFalse);
+    for (final invalid in ['', '{broken', '[]']) {
+      await file.writeAsString(invalid);
+      await controller.load();
+      expect(controller.status, SettingsStatus.failed);
+      expect(await controller.save(imageFormat: 'png'), isFalse);
+      await expectLater(api.updateSettings(imageFormat: 'png'), throwsFormatException);
+      expect(await file.readAsString(), invalid);
+    }
+    await file.delete();
+    final wrongType = await Directory(file.path).create();
+    await controller.load();
+    expect(controller.status, SettingsStatus.failed);
+    await wrongType.delete();
+    await file.writeAsString('{"download_dir":"retained","image_format":"jpg"}');
+    expect(await controller.save(imageFormat: 'png'), isFalse);
+    await controller.load();
+    expect(controller.status, SettingsStatus.loaded);
+    expect(controller.settings!.downloadDir, 'retained');
+    expect(await controller.save(imageFormat: 'png'), isTrue);
+    final saved = await store.loadSettings();
+    expect(saved.downloadDir, 'retained');
+    expect(saved.imageFormat, 'png');
+  });
+
   test('JmDirectApi persists login session across instances and clamps settings',
       () async {
     const fixedTs = 1700566805;
@@ -76,7 +122,11 @@ void main() {
         );
 
     final store1 = JsonFileDirectStore(directory: tempDir);
-    final api1 = JmDirectApi(client: makeClient(), store: store1);
+    final api1 = JmDirectApi(
+      client: makeClient(),
+      store: store1,
+      downloadBackend: _TestDownloadBackend(),
+    );
 
     try {
       final auth = await api1.login('alice', 'secret');
@@ -103,7 +153,11 @@ void main() {
 
     // 模拟冷启动：新建 store/client/api 实例，应自动恢复会话并拉取收藏。
     final store2 = _ClearFailureStore(tempDir);
-    final api2 = JmDirectApi(client: makeClient(), store: store2);
+    final api2 = JmDirectApi(
+      client: makeClient(),
+      store: store2,
+      downloadBackend: _TestDownloadBackend(),
+    );
     try {
       final restoredAuth = await api2.getAuthStatus();
       expect(restoredAuth.loggedIn, isTrue);

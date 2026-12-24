@@ -394,13 +394,18 @@ class JmDownloadEngine implements JmDownloadBackend {
   });
 
   Future<void> _pumpQueue() async {
-    if (_disposed) {
+    if (_disposed || _pendingQueue.isEmpty) {
       return;
     }
-    final settings = await _settingsStore.loadSettings();
-    final maxConcurrent = settings.maxConcurrentDownloads.clamp(
-      JmDirectApi.minMobileConcurrent,
-      JmDirectApi.maxMobileConcurrent,
+    // A read failure must reach the task's normal failure path, not escape
+    // an unawaited queue pump and leave jobs permanently queued. The task
+    // itself reads settings before performing any downloads.
+    final maxConcurrent = await _settingsStore.loadSettings().then<int>(
+      (settings) => settings.maxConcurrentDownloads.clamp(
+        JmDirectApi.minMobileConcurrent,
+        JmDirectApi.maxMobileConcurrent,
+      ),
+      onError: (Object _) => JmDirectApi.minMobileConcurrent,
     );
 
     var remaining = _pendingQueue.length;
@@ -973,7 +978,7 @@ class JmDownloadEngine implements JmDownloadBackend {
       _checkCancelled(taskId);
       final extensions = format == 'webp'
           ? const ['webp', 'jpg', 'png', 'gif']
-          : [format == 'jpg' ? 'jpg' : 'png'];
+          : [format == 'jpg' ? 'jpg' : 'png', 'gif'];
       for (final ext in extensions) {
         final file = File('${job.pathStem}.$ext');
         await root.check(file.path);

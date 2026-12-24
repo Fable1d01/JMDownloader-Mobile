@@ -164,22 +164,24 @@ class DownloadController extends ChangeNotifier {
 
   /// 从 worker 和本地列表中移除单个已结束的任务。worker 会拒绝删除
   /// 活动中的任务，因此任何错误都会原样透出。
-  Future<void> deleteTask(String taskId) async {
+  Future<String> deleteTask(String taskId) async {
     lastError = '';
     try {
       await _api.deleteDownload(taskId);
       if (_disposed) {
-        return;
+        return '';
       }
       _tasks.removeWhere((t) => t.taskId == taskId);
       _syncPolling();
       notifyListeners();
+      return '';
     } catch (error) {
       if (_disposed) {
-        return;
+        return '';
       }
-      lastError = describeError(error);
+      final message = lastError = describeError(error);
       notifyListeners();
+      return message;
     }
   }
 

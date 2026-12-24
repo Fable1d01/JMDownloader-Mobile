@@ -107,12 +107,13 @@ abstract final class JmImageDecoder {
     if (rawBytes.length > byteLimit) throw const FormatException('图片文件超过大小限制');
     final sourceFormat = _format(rawBytes);
     final stem = filenameWithoutExtension(filename);
-    final num = getNum(
+    final isGif = sourceFormat == 'gif';
+    final num = isGif ? 0 : getNum(
       scrambleId: scrambleId,
       aid: aid,
       filenameWithoutExt: stem,
     );
-    final original = checkpoint || (num == 0 && outputFormat == 'webp');
+    final original = isGif || checkpoint || (num == 0 && outputFormat == 'webp');
     final buffer = await ui.ImmutableBuffer.fromUint8List(rawBytes);
     ui.ImageDescriptor? descriptor;
     ui.Codec? codec;
@@ -125,7 +126,7 @@ abstract final class JmImageDecoder {
       height = descriptor.height;
       JmImageLimits.checkDimensions(width, height, 1);
       codec = await descriptor.instantiateCodec();
-      JmImageLimits.checkDimensions(width, height, codec.frameCount);
+      JmImageLimits.checkDimensions(width, height, codec.frameCount, gif: isGif);
       final frameCount = original ? codec.frameCount : 1;
       for (var i = 0; i < frameCount; i++) {
         final frame = await codec.getNextFrame();
@@ -134,6 +135,7 @@ abstract final class JmImageDecoder {
             frame.image.width,
             frame.image.height,
             codec.frameCount,
+            gif: isGif,
           );
           if (!original) {
             width = frame.image.width;

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:jmdownloader_app/features/favorites/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jmdownloader_app/features/album_detail/album_detail_controller.dart';
 import 'package:jmdownloader_app/features/album_detail/models.dart';
@@ -81,7 +82,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final authApi = FakeAuthApi();
+    final authApi = FakeAuthApi()..current = const AuthStatus(loggedIn: true, username: 'fixture-user');
     final downloadApi = FakeDownloadApi()
       ..history = const [
         DownloadTask(
@@ -136,6 +137,8 @@ void main() {
     await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();
 
+    expect(find.text('fixture-user'), findsOneWidget);
+    expect(authApi.favoriteRequests, isEmpty);
     await tester.scrollUntilVisible(
       find.text('深色'),
       300,

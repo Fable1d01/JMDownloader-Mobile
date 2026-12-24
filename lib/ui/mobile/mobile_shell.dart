@@ -218,6 +218,7 @@ class _MobileShellState extends State<MobileShell> {
           isActive: _selectedIndex == 3,
         ),
         MobileProfilePage(
+          defaultRoot: _library.defaultRoot,
           favoritesController: widget.favoritesController,
           settingsController: widget.settingsController,
           preferencesController: widget.preferencesController,

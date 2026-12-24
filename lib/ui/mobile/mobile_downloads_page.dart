@@ -400,7 +400,7 @@ class _HistoryListState extends State<_HistoryList>
   void dispose() {
     for (final entry in _deleteTimers.entries) {
       entry.value.cancel();
-      unawaited(widget.controller.deleteTask(entry.key));
+      unawaited(widget.controller.deleteTask(entry.key).then<void>((_) {}));
     }
     _deleteTimers.clear();
     _pendingDeleteIds.clear();
@@ -409,17 +409,19 @@ class _HistoryListState extends State<_HistoryList>
 
   void _scheduleDelete(DownloadTask task) {
     final taskId = task.taskId;
-    _deleteTimers[taskId]?.cancel();
+    if (_pendingDeleteIds.contains(taskId)) return;
     setState(() => _pendingDeleteIds.add(taskId));
 
-    _deleteTimers[taskId] = Timer(const Duration(seconds: 4), () {
+    _deleteTimers[taskId] = Timer(const Duration(seconds: 4), () async {
       _deleteTimers.remove(taskId);
-      if (mounted) {
-        setState(() => _pendingDeleteIds.remove(taskId));
-      } else {
-        _pendingDeleteIds.remove(taskId);
+      final error = await widget.controller.deleteTask(taskId);
+      if (!mounted) return;
+      setState(() => _pendingDeleteIds.remove(taskId));
+      if (error.isNotEmpty) {
+        final messenger = ScaffoldMessenger.of(context);
+        messenger.removeCurrentSnackBar();
+        messenger.showSnackBar(SnackBar(content: Text('删除记录失败：$error')));
       }
-      unawaited(widget.controller.deleteTask(taskId));
     });
 
     final messenger = ScaffoldMessenger.of(context);
@@ -431,7 +433,9 @@ class _HistoryListState extends State<_HistoryList>
         action: SnackBarAction(
           label: '撤销',
           onPressed: () {
-            _deleteTimers.remove(taskId)?.cancel();
+            final timer = _deleteTimers.remove(taskId);
+            if (timer == null) return;
+            timer.cancel();
             if (mounted) {
               setState(() => _pendingDeleteIds.remove(taskId));
             } else {

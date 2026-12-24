@@ -31,6 +31,7 @@ class FavoritesController extends ChangeNotifier {
   bool loggingOut = false;
   String logoutError = '';
   int _authSeq = 0;
+  Future<void>? _authPending;
   String loginError = '';
 
   FavoritesStatus status = FavoritesStatus.idle;
@@ -46,7 +47,16 @@ class FavoritesController extends ChangeNotifier {
   bool get hasMore => page != null && page!.page < page!.pageCount;
 
   /// 启动时询问后端是否已有持久化的登录会话。
-  Future<void> loadAuthStatus() async {
+  Future<void> loadAuthStatus({bool withFavorites = true}) async {
+    if (!authLoaded) {
+      await (_authPending ??= _restoreAuth().whenComplete(() => _authPending = null));
+    }
+    if (withFavorites && authLoaded && auth.loggedIn && status == FavoritesStatus.idle) {
+      await loadFavorites();
+    }
+  }
+
+  Future<void> _restoreAuth() async {
     final seq = ++_authSeq;
     try {
       final result = await _api.getAuthStatus();
@@ -58,9 +68,6 @@ class FavoritesController extends ChangeNotifier {
     }
     authLoaded = true;
     notifyListeners();
-    if (auth.loggedIn) {
-      await loadFavorites();
-    }
   }
 
   /// 登录成功返回 true 并立即拉取收藏第一页；失败时把原因留在
@@ -74,6 +81,7 @@ class FavoritesController extends ChangeNotifier {
     notifyListeners();
     try {
       auth = await _api.login(username, password);
+      authLoaded = true;
       loggingIn = false;
       notifyListeners();
       await loadFavorites();
@@ -96,6 +104,7 @@ class FavoritesController extends ChangeNotifier {
     notifyListeners();
     try {
       auth = await _api.logout();
+      authLoaded = true;
     } catch (error) {
       logoutError = '退出失败，请重新退出。${describeError(error)}';
       loggingOut = false;
@@ -187,6 +196,13 @@ class FavoritesController extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  @override
+  void dispose() {
+    _authSeq++;
+    _favoritesSeq++;
+    super.dispose();
   }
 
   Future<void> goToPage(int page) => loadFavorites(page: page);

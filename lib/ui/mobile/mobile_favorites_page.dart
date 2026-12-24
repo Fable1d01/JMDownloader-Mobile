@@ -42,9 +42,9 @@ class _MobileFavoritesPageState extends State<MobileFavoritesPage> {
   }
 
   void _maybeLoadAuth() {
-    if (widget.isActive && !widget.controller.authLoaded) {
+    if (widget.isActive) {
       Future<void>.microtask(() {
-        if (mounted && !widget.controller.authLoaded) {
+        if (mounted && widget.isActive) {
           widget.controller.loadAuthStatus();
         }
       });

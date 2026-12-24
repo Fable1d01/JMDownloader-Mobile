@@ -18,6 +18,26 @@ void main() {
     expect(JmPackager.sanitizeFileName('a' * 120).length, 80);
   });
 
+  test('PDF expands opaque GIF palette indices into RGB bytes', () async {
+    final temp = await Directory.systemTemp.createTemp('pdf-indexed-gif-');
+    addTearDown(() => temp.delete(recursive: true));
+    // One pixel with index 1, whose palette color is white.
+    final gif = File('${temp.path}/page.gif');
+    await gif.writeAsBytes([
+      ...ascii.encode('GIF89a'), 1, 0, 1, 0, 128, 0, 0,
+      0, 0, 0, 255, 255, 255,
+      44, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 76, 1, 0, 59,
+    ]);
+    final pdf = File('${temp.path}/page.pdf');
+    await JmPackager.packagePdf(imageFiles: [gif], outputFile: pdf);
+    final bytes = await pdf.readAsBytes();
+    final stream = RegExp(r'/DeviceRGB /BitsPerComponent 8 '
+        r'/Filter /FlateDecode /Length (\d+) >>\nstream\n')
+        .firstMatch(latin1.decode(bytes))!;
+    final end = stream.end + int.parse(stream.group(1)!);
+    expect(zlib.decode(bytes.sublist(stream.end, end)), [255, 255, 255]);
+  });
+
   test('packageZip and packagePdf build valid archive and PDF files', () async {
     final tempDir = Directory.systemTemp.createTempSync('jm_packager_test_');
     try {

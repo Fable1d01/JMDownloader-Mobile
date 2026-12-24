@@ -46,6 +46,8 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
   String _syncedQuery = '';
   SearchType _syncedType = SearchType.site;
 
+  late bool _clipboardEnabled;
+  int _clipboardCheck = 0;
   String? _detectedClipboardId;
   String? _dismissedClipboardId;
   String? _lastCheckedClipboardText;
@@ -66,8 +68,33 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _clipboardEnabled = widget.preferences?.clipboardDetectEnabled ?? true;
+    widget.preferences?.addListener(_onPreferences);
     widget.controller.addListener(_onControllerChanged);
     _syncFromController();
+    unawaited(_checkClipboard());
+  }
+
+  @override
+  void didUpdateWidget(covariant MobileDiscoverPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.preferences != widget.preferences) {
+      oldWidget.preferences?.removeListener(_onPreferences);
+      widget.preferences?.addListener(_onPreferences);
+      _onPreferences();
+    }
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+      _syncFromController();
+    }
+  }
+
+  void _onPreferences() {
+    final enabled = widget.preferences?.clipboardDetectEnabled ?? true;
+    if (_clipboardEnabled == enabled) return;
+    _clipboardEnabled = enabled;
+    _lastCheckedClipboardText = null;
     unawaited(_checkClipboard());
   }
 
@@ -80,6 +107,7 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
 
   @override
   void dispose() {
+    widget.preferences?.removeListener(_onPreferences);
     WidgetsBinding.instance.removeObserver(this);
     widget.controller.removeListener(_onControllerChanged);
     _queryController.dispose();
@@ -87,7 +115,8 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
   }
 
   Future<void> _checkClipboard() async {
-    if (!(widget.preferences?.clipboardDetectEnabled ?? true)) {
+    final request = ++_clipboardCheck;
+    if (!_clipboardEnabled) {
       if (_detectedClipboardId != null && mounted) {
         setState(() => _detectedClipboardId = null);
       }
@@ -95,7 +124,7 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
     }
     try {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
-      if (!mounted) {
+      if (!mounted || request != _clipboardCheck || !_clipboardEnabled) {
         return;
       }
       final text = data?.text?.trim() ?? '';
@@ -142,12 +171,14 @@ class MobileDiscoverPageState extends State<MobileDiscoverPage>
   }
 
   void _onTypeChanged(SearchType type) {
+    if (type == _type) return;
     setState(() => _type = type);
     final text = _queryController.text.trim();
     if (text.isEmpty || _idQuery.hasMatch(text)) {
       return;
     }
-    if (widget.controller.status == SearchStatus.loaded ||
+    if (widget.controller.status == SearchStatus.loading ||
+        widget.controller.status == SearchStatus.loaded ||
         widget.controller.status == SearchStatus.failed) {
       widget.controller.search(text, type: type);
     }

@@ -1,7 +1,7 @@
 import '../../features/album_detail/models.dart';
 
 /// 下载引擎向平台前台服务与通知栏汇报进度的抽象桥接接口。
-/// 桌面与单测使用 [NoopForegroundServiceBridge]；Android 端在 M4 接入前台服务通知。
+/// 非 Android 平台与单测使用 [NoopForegroundServiceBridge]；Android 端使用前台服务通知桥接。
 abstract class JmForegroundServiceBridge {
   Future<void> onProgress({
     required int activeCount,

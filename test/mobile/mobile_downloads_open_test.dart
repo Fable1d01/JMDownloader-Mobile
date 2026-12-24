@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -33,7 +34,35 @@ class _RecordingFileOpener extends LocalFileOpener {
   }
 }
 
+class _SlowDeletion extends FakeDownloadApi {
+  final operation = Completer<void>();
+  @override
+  Future<void> deleteDownload(String taskId) => operation.future;
+}
+
 void main() {
+  testWidgets('history deletion stays hidden while pending; error restores the card', (tester) async {
+    final api = _SlowDeletion()..history = const [DownloadTask(taskId:'delete-me', albumId:'1',
+      photoIds:[], status:'completed', title:'fixture task', downloaded:1,total:1,error:'')];
+    final controller = DownloadController(api:api);
+    await controller.loadHistory();
+    await tester.pumpWidget(MaterialApp(home:MobileDownloadsPage(controller:controller)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('已完成 (1)'));
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('delete-me'));
+    tester.widget<Dismissible>(card).onDismissed!(DismissDirection.endToStart);
+    await tester.pump();
+    await tester.pump(const Duration(seconds:5));
+    expect(card, findsNothing);
+    api.operation.completeError(const FileSystemException('fixture failure'));
+    await tester.pumpAndSettle();
+    expect(card, findsOneWidget);
+    expect(find.textContaining('删除记录失败'),findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
   testWidgets('stopped tasks are separated and bulk retry excludes cancellations', (tester) async {
     DownloadTask task(String id, String status) => DownloadTask(
       taskId: id, albumId: id, photoIds: const [], status: status,

@@ -171,24 +171,17 @@ class JsonFileDirectStore implements JmDirectStore {
 
   @override
   Future<WorkerSettings> loadSettings() async {
-    final fallback =
-        defaultMobileSettings.copyWith(downloadDir: defaultDownloadDir);
+    final String raw;
     try {
-      if (!await _settingsFile.exists()) {
-        return fallback;
-      }
-      final raw = await _settingsFile.readAsString();
-      if (raw.trim().isEmpty) {
-        return fallback;
-      }
-      final decoded = jsonDecode(raw);
-      if (decoded is Map<String, Object?>) {
-        return _mobileSettings(WorkerSettings.fromJson(decoded));
-      }
-    } catch (_) {
-      // 文件损坏时退回默认移动端设置。
+      raw = await _settingsFile.readAsString();
+    } on PathNotFoundException {
+      return defaultMobileSettings.copyWith(downloadDir: defaultDownloadDir);
     }
-    return fallback;
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, Object?>) {
+      throw const FormatException('Expected a settings object');
+    }
+    return _mobileSettings(WorkerSettings.fromJson(decoded));
   }
 
   @override
